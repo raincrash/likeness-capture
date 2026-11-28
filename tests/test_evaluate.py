@@ -9,17 +9,33 @@ from likeness_capture import evaluate
 from likeness_capture.core.artifacts import write_image, write_json
 
 
-def test_psnr_and_ssim_only_look_inside_the_mask():
+def test_face_scores_only_look_inside_the_mask():
     rng = np.random.default_rng(0)
     gt = rng.uniform(0, 1, (64, 64, 3)).astype(np.float32)
     pred = gt.copy()
     pred[:, 32:] = 0  # wrong outside the mask
     mask = np.zeros((64, 64), bool)
     mask[8:56, 4:24] = True
-    assert evaluate.psnr(pred, gt, mask) > 100
-    assert evaluate.ssim_map(gt, gt).min() == pytest.approx(1.0, abs=1e-5)
+    exact = evaluate.face_scores(pred, gt, mask)
+    assert exact["psnr"] == evaluate.MAX_DB and exact["ssim"] == pytest.approx(1.0, abs=1e-5)
+    assert exact["face_px"] == mask.sum() and "lpips" not in exact
     noisy = np.clip(gt + rng.normal(0, 0.1, gt.shape), 0, 1).astype(np.float32)
     assert evaluate.face_scores(noisy, gt, mask)["psnr"] == pytest.approx(20.0, abs=0.6)
+
+
+def test_face_scores_match_likeness_metrics():
+    import torch
+    from likeness_metrics import appearance
+
+    rng = np.random.default_rng(1)
+    gt = rng.uniform(0, 1, (48, 40, 3)).astype(np.float32)
+    pred = np.clip(gt + rng.normal(0, 0.05, gt.shape), 0, 1).astype(np.float32)
+    mask = np.zeros((48, 40), bool)
+    mask[10:40, 5:30] = True
+    row = evaluate.face_scores(pred, gt, mask)
+    p, g, m = torch.from_numpy(pred), torch.from_numpy(gt), torch.from_numpy(mask)
+    assert row["psnr"] == pytest.approx(appearance.psnr(p, g, m).item(), rel=1e-6)
+    assert row["ssim"] == pytest.approx(appearance.ssim(p, g, m).item(), rel=1e-6)
 
 
 def test_face_regions_reads_the_export(tmp_path):
@@ -43,3 +59,5 @@ def test_table_uses_common_frames():
     b = run([29.0, 30.0], [10, 20])  # frame 30 not tracked in b
     t = evaluate.table({"a": a, "b": b})
     assert "scored by every run: 2" in t and "| a | 5 | 30.50 dB" in t and "| b | 5 | 29.50 dB" in t
+    assert "(reference)" in t and "-1.00 dB" in t
+    assert a["face_psnr_ci"][0] <= a["face_psnr"] <= a["face_psnr_ci"][1] and a["face_lpips_ci"] is None

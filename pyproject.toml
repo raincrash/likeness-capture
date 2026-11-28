@@ -24,6 +24,10 @@ face = [
 scene = [
     "pycolmap>=3.10",
 ]
+# Held-out face scoring (likeness_capture.evaluate): the numbers come from likeness-metrics.
+eval = [
+    "likeness-metrics",
+]
 
 [dependency-groups]
 # PyTorch reference implementations, used only by parity tests and the benchmark.
@@ -31,10 +35,15 @@ dev = [
     "pytest>=8",
     "torch>=2.4",
     "transformers>=4.56",
+    "likeness-metrics",
 ]
 
 [project.scripts]
 likeness-capture = "likeness_capture.cli:main"
+
+[tool.uv.sources]
+# Pinned to a reviewed commit; bumped with likeness-metrics releases.
+likeness-metrics = { git = "https://github.com/raincrash/likeness-metrics", rev = "a201374b5364db3c8ca92fd182cabed065a492cd" }
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]

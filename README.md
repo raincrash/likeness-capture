@@ -103,10 +103,11 @@ held-out frames:
 
 | Dataset | Held out | Train frames | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Face PSNR ↑ | Face SSIM ↑ | Face LPIPS ↓ |
 |---|---|---|---|---|---|---|---|---|
-| INSTA `person_0004` (60k steps) | last 350 frames (paper protocol) | 1110 | 24.60 | 0.896 | 0.113 | 31.01 | 0.869 | 0.086 |
-| Upper-body video, 90 s (30k steps) | 30 frames across the clip | 1125 | 31.46 | 0.946 | 0.040 | 27.67 | 0.864 | 0.076 |
+| INSTA `person_0004` (60k steps) | last 350 frames (paper protocol) | 1110 | 24.60 | 0.895 | 0.113 | 31.00 | 0.868 | 0.086 |
+| Upper-body video, 90 s (30k steps) | 30 frames across the clip | 1125 | 31.46 | 0.946 | 0.040 | 27.67 | 0.863 | 0.076 |
 
-PSNR/SSIM/LPIPS are over the 512 px frame on black; the face scores are inside the face landmarks' hull, so they
+Scores are computed with [likeness-metrics](https://github.com/raincrash/likeness-metrics)
+(`likeness_capture.evaluate`, extra `eval`). PSNR/SSIM/LPIPS are over the 512 px frame on black; the face scores are inside the face landmarks' hull, so they
 don't depend on the masks. INSTA's test frames are mostly strong head turns, where silhouette misalignment
 dominates the full-frame score.
 
