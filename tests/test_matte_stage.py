@@ -83,7 +83,7 @@ def test_trimap_band():
 def test_matte_stage_writes_alpha(tmp_path, tiny_model):
     ctx = _make_work(tmp_path)
     summary = matte.run(ctx)
-    assert summary["frames"] == 3 and summary["model"] == CARD.name
+    assert summary["frames"] == 3 and summary["model"] == ctx.cfg["matte_model"]
     assert ctx.licenses.entries[0]["licence"] == "MIT"
     for i in range(3):
         alpha = read_gray(ctx.work / "matte" / "alpha" / f"{i:06d}.png")

@@ -1,8 +1,10 @@
 """README figure: what a capture produces, for a few frames of an avatar capture.
 
-Columns: input (face crop) | alpha matte | tracked ICT mesh | depth | normals.
+Columns: input (face crop) | alpha matte | tracked ICT mesh | depth | normals. With ``--wide``: one full frame
+with the head crop the neural stages work on (box) and everything outside the alpha dimmed.
 
     uv run python scripts/make_figure.py data/me docs/images/stages.jpg --frames 3
+    uv run python scripts/make_figure.py data/me docs/images/wide.jpg --wide
 """
 
 from __future__ import annotations
@@ -42,11 +44,31 @@ def _mesh(rgb: np.ndarray, verts: np.ndarray, tris: np.ndarray, R: np.ndarray, t
     return (rgb * 0.6 * (1 - w) + layer * w).astype(np.uint8)
 
 
+def wide(work: Path, frame: dict, width: int = 1600, keep: float = 0.7) -> np.ndarray:
+    """The frame (central ``keep`` of its width): outside the alpha dimmed, the head crop (core.roi) outlined."""
+    from likeness_capture.core.roi import head_roi
+
+    name = frame_name(frame["index"])
+    rgb = read_rgb(work / "ingest" / "frames" / name).astype(np.float32)
+    alpha = read_gray(alpha_dir(work) / name)[..., None] / 255.0
+    out = rgb * (0.3 + 0.7 * alpha)
+    meta = read_json(work / "ingest" / "frames.json")
+    roi = head_roi(read_json(work / "track" / "track.json"), int(meta["width"]), int(meta["height"]))
+    s = width / rgb.shape[1]
+    out = cv2.resize(out.clip(0, 255).astype(np.uint8), (width, round(rgb.shape[0] * s)), interpolation=cv2.INTER_AREA)
+    if roi is not None:
+        x0, y0, x1, y1 = (round(v * s) for v in roi)
+        cv2.rectangle(out, (x0, y0), (x1 - 1, y1 - 1), (120, 220, 255), 2, cv2.LINE_AA)
+    a = round(width * (1 - keep) / 2)
+    return out[:, a: width - a]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("capture", type=Path, help="likeness-capture output folder (avatar mode)")
     ap.add_argument("dest", type=Path)
     ap.add_argument("--frames", type=int, default=3)
+    ap.add_argument("--wide", action="store_true", help="one full frame with the head crop outlined")
     a = ap.parse_args()
     work = a.capture / ".work"
     track = read_json(work / "track" / "track.json")
@@ -55,6 +77,12 @@ def main() -> None:
     # Spread over the clip, preferring varied head poses: pick by yaw quantiles.
     yaw = np.array([np.arctan2(f["R_wc"][2], f["R_wc"][8]) for f in ok])
     picks = [ok[int(i)] for i in np.argsort(yaw)[np.linspace(len(ok) * 0.1, len(ok) * 0.9, a.frames).astype(int)]]
+    if a.wide:
+        img = wide(work, picks[len(picks) // 2])
+        a.dest.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(a.dest), img[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 88])
+        print(f"wrote {a.dest}")
+        return
     ict = load_ict()
     tris = np.concatenate([ict.tris[slice(*ict.parts[p]["tris"])] for p in PARTS])
     identity = np.asarray(track["identity"])

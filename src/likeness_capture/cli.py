@@ -34,9 +34,9 @@ DEFAULTS: dict = {
     # track
     "track_smoothing": 0.1,  # One Euro filter strength on the expression weights (0 = per-frame, no filter)
     # segment / matte
-    "segment_model": "sam2.1-hiera-small",
+    "segment_model": "sam2.1-hiera-large",
     "prompt": "auto",  # auto (face box in avatar mode, centre in scene mode) | "x,y" | "x0,y0,x1,y1"
-    "matte_model": "vitmatte-small",  # or "none"
+    "matte_model": "vitmatte-base",  # or "vitmatte-small", or "none"
     "trimap_px": 12,
     "trimap_scale": "subject",  # band scales with the subject's size ("subject") or the frame's ("frame")
     "head_crop": True,  # avatar mode: run SAM 2.1 and depth on a fixed crop around the head (core/roi.py)

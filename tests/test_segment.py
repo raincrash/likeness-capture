@@ -93,7 +93,7 @@ def test_stage_writes_binary_masks(work, monkeypatch, mode, prompt):
         assert a.shape == (H, W) and set(np.unique(a)) <= {0, 255}
     assert summary["frames"] == N and 0.0 <= summary["mean_area"] <= 1.0
     assert summary["prompt_frame"] == (2 if (mode, prompt) == ("avatar", "auto") else 0)
-    assert work.licenses.entries[-1]["name"] == "sam2.1-hiera-small"
+    assert work.licenses.entries[-1]["name"] == work.cfg["segment_model"]
 
 
 def test_missing_weights_raise(work, monkeypatch, tmp_path):

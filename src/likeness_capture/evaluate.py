@@ -61,6 +61,7 @@ def summarize(rows: list[dict], train_frames: int) -> dict:
         "train_frames": train_frames,
         "face_psnr": float(np.mean([r["psnr"] for r in rows])) if rows else None,
         "face_ssim": float(np.mean([r["ssim"] for r in rows])) if rows else None,
+        "face_lpips": float(np.mean([r["lpips"] for r in rows])) if rows and all("lpips" in r for r in rows) else None,
         "source_indices": [r["source_index"] for r in rows],
         "per_frame": rows,
     }
@@ -73,11 +74,16 @@ def table(results: dict[str, dict]) -> str:
     is missing from its test split, so means are taken over the common frames only.
     """
     common = set.intersection(*(set(r["source_indices"]) for r in results.values()))
+    with_lpips = all(all("lpips" in f for f in r["per_frame"]) for r in results.values())
     lines = [f"Held-out source frames scored by every run: {len(common)}", "",
-             "| run | train frames | face PSNR | face SSIM |", "|---|---|---|---|"]
+             "| run | train frames | face PSNR ↑ | face SSIM ↑ |" + (" face LPIPS ↓ |" if with_lpips else ""),
+             "|---|---|---|---|" + ("---|" if with_lpips else "")]
     for name, r in results.items():
         rows = [f for f in r["per_frame"] if f["source_index"] in common]
         p = np.mean([f["psnr"] for f in rows]) if rows else float("nan")
         q = np.mean([f["ssim"] for f in rows]) if rows else float("nan")
-        lines.append(f"| {name} | {r['train_frames']} | {p:.2f} dB | {q:.4f} |")
+        line = f"| {name} | {r['train_frames']} | {p:.2f} dB | {q:.4f} |"
+        if with_lpips:
+            line += f" {np.mean([f['lpips'] for f in rows]):.4f} |" if rows else " nan |"
+        lines.append(line)
     return "\n".join(lines)
