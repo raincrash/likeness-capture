@@ -1,0 +1,45 @@
+[project]
+name = "likeness-capture"
+version = "0.1.0"
+description = "Video to training-ready datasets for Gaussian splats and avatars, on Apple silicon with MLX"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "mlx>=0.29",
+    "numpy>=2.0",
+    "pillow>=10.0",
+    "opencv-python-headless>=4.10",
+    "safetensors>=0.4",
+    "huggingface-hub>=0.25",
+    "certifi",
+]
+
+[project.optional-dependencies]
+# Face landmarks for the avatar path (track stage).
+face = [
+    "mediapipe>=0.10.14",
+]
+# General-scene cameras (--scene).
+scene = [
+    "pycolmap>=3.10",
+]
+
+[dependency-groups]
+# PyTorch reference implementations, used only by parity tests and the benchmark.
+dev = [
+    "pytest>=8",
+    "torch>=2.4",
+    "transformers>=4.56",
+]
+
+[project.scripts]
+likeness-capture = "likeness_capture.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["weights: needs downloaded pretrained weights (skipped otherwise)"]
