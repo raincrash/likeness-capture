@@ -3,8 +3,7 @@
 Columns: input (face crop) | alpha matte | tracked ICT mesh | depth | normals. With ``--wide``: one full frame
 with the head crop the neural stages work on (box) and everything outside the alpha dimmed.
 
-    uv run python scripts/make_figure.py data/me docs/images/stages.jpg --frames 3
-    uv run python scripts/make_figure.py data/me docs/images/wide.jpg --wide
+    uv run python scripts/make_figure.py data/me docs/images/stages-insta.jpg --frames 3
 """
 
 from __future__ import annotations
