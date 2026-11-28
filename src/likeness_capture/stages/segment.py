@@ -109,10 +109,12 @@ def _load_model(name: str, dtype: str) -> Sam2VideoModel:
 @stage("segment", config=("segment_model", "prompt", "mode", "head_crop", "dtype"), depends=("ingest", "track"))
 def run(ctx: Context) -> dict:
     name = ctx.cfg["segment_model"]
-    ctx.licenses.use(REGISTRY[name], allow_noncommercial=ctx.cfg["allow_noncommercial"])
     frames = sorted((ctx.work / "ingest" / "frames").glob("*.png"))
     if not frames:
         raise FileNotFoundError("no frames: run ingest first")
+    if name == "input":
+        return _masks_from_input(ctx, frames)
+    ctx.licenses.use(REGISTRY[name], allow_noncommercial=ctx.cfg["allow_noncommercial"])
     sam = Sam2Video(_load_model(name, ctx.cfg["dtype"]), max_cond_frames=MAX_COND_FRAMES)
     h, w = _frame_size(frames[0])
 
@@ -178,3 +180,33 @@ def _frame_size(path: Path) -> tuple[int, int]:
 
     with Image.open(path) as im:
         return im.height, im.width
+
+
+INPUT_THRESHOLD = 12  # 0..255: brighter than this in any channel counts as subject
+
+
+def input_mask(rgb: np.ndarray) -> np.ndarray:
+    """Mask of footage already segmented onto black (research datasets such as INSTA): the largest connected
+    region of non-black pixels, with enclosed holes filled. (H, W) uint8, 0 or 255."""
+    import cv2
+
+    fg = (rgb.max(-1) > INPUT_THRESHOLD).astype(np.uint8)
+    fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
+    if n <= 1:
+        return np.zeros(fg.shape, np.uint8)
+    keep = (labels == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
+    holes = cv2.floodFill(keep.copy() * 255, None, (0, 0), 255)[1]  # background reachable from the corner
+    return np.where((keep > 0) | (holes == 0), 255, 0).astype(np.uint8)
+
+
+def _masks_from_input(ctx: Context, frames: list[Path]) -> dict:
+    """``--segment-model input``: the frames are already segmented onto black; use that as the mask."""
+    out = ctx.dir("segment") / "masks"
+    out.mkdir(parents=True, exist_ok=True)
+    areas = []
+    for f in frames:
+        m = input_mask(read_rgb(f))
+        write_image(out / f.name, m)
+        areas.append(float((m > 0).mean()))
+    return {"frames": len(frames), "mean_area": float(np.mean(areas)), "source": "input (segmented onto black)"}

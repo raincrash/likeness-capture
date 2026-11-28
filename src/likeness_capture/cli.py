@@ -66,7 +66,7 @@ def _parse_run(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--max-side", type=int)
     p.add_argument("--size", type=int, help="exported frame size for likeness-splat (square)")
     p.add_argument("--prompt", help='subject prompt: "x,y" point or "x0,y0,x1,y1" box on the first frame')
-    p.add_argument("--segment-model", help="SAM 2.1 checkpoint (sam2.1-hiera-small, sam2.1-hiera-large)")
+    p.add_argument("--segment-model", help="sam2.1-hiera-large (default), sam2.1-hiera-small, or input (frames already on black)")
     p.add_argument("--matte-model", help='matting model (vitmatte-small, vitmatte-base), or "none"')
     p.add_argument("--track-smoothing", type=float, help="tracker filter strength, 0 = none (default 0.1)")
     p.add_argument("--depth-model", help='depth model, or "none"')

@@ -147,3 +147,12 @@ def test_propagates_backwards_then_forwards_and_reprompts(tmp_path):
     assert summary["reprompted"] == [7]
     assert read_gray(tmp_path / "m" / "000007.png").max() == 255  # recovered by the re-prompt
     assert read_gray(tmp_path / "m" / "000001.png").max() == 0
+
+
+def test_input_mask_takes_the_largest_non_black_region():
+    img = np.zeros((60, 80, 3), np.uint8)
+    img[10:50, 20:60] = 180           # the subject
+    img[25:30, 35:40] = 0             # a dark hole inside it (pupil, nostril) is filled
+    img[2:4, 2:4] = 200               # a speck elsewhere is dropped
+    m = segment.input_mask(img) > 0
+    assert m[30, 40] and m[27, 37] and not m[3, 3] and m.sum() == 40 * 40
