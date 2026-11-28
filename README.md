@@ -122,7 +122,8 @@ MLX ports against transformers (pretrained, float32):
 ## Part of the likeness pipeline
 
 Capture here, train and view in [likeness-splat](https://github.com/raincrash/likeness-splat), drive live with
-[likeness](https://github.com/raincrash/likeness). Walkthrough: likeness-splat's README.
+[likeness](https://github.com/raincrash/likeness), and measure the result with
+[likeness-metrics](https://github.com/raincrash/likeness-metrics). Walkthrough: likeness-splat's README.
 
 ## Limitations
 
