@@ -130,3 +130,17 @@ def test_holdout_positions():
     eligible[9] = False
     assert ingest.holdout_positions(times, eligible, 3, skip_s=1.0).tolist() == [2, 5, 8]
     assert ingest.holdout_positions(times, eligible, 0, skip_s=0.0).tolist() == []
+
+
+def test_holdout_tail_is_the_end_of_the_clip(tmp_path, synthetic_video, monkeypatch):
+    from likeness_capture.stages import ingest
+
+    monkeypatch.setattr(ingest, "_face_detector", lambda ctx: _FakeDetector())
+    ctx = make_ctx(tmp_path, synthetic_video, max_side=160, stride=1, max_frames=1000, drop_blurry=0.0,
+                   holdout_tail=10)
+    summary = ingest.run(ctx)
+    frames = read_json(ctx.work / "ingest" / "frames.json")["frames"]
+    held = [f["source_index"] for f in frames if f["holdout"]]
+    train = [f["source_index"] for f in frames if not f["holdout"]]
+    assert held == list(range(VIDEO_FRAMES - 10, VIDEO_FRAMES)) and summary["holdout"] == 10
+    assert max(train) < VIDEO_FRAMES - 10

@@ -57,6 +57,12 @@ def face_crop(landmarks: np.ndarray) -> tuple[float, float, float]:
     return float(cx - side / 2), float(cy - side / 2), float(side)
 
 
+def full_crop(width: int, height: int) -> tuple[float, float, float]:
+    """The centred square of the frame, for footage already framed on the face (e.g. research datasets)."""
+    side = float(min(width, height))
+    return (width - side) / 2, (height - side) / 2, side
+
+
 def crop_intrinsics(fx: float, fy: float, cx: float, cy: float, crop: tuple[float, float, float], size: int) -> dict:
     """Intrinsics after cropping (x, y, side) and resizing to size x size."""
     x, y, side = crop
@@ -179,11 +185,12 @@ def write_likeness_splat(ctx: Context) -> int:
     # With held-out frames (ingest "holdout") they are the test split; otherwise every test_every-th frame.
     by_holdout = any(f.get("holdout") for f in index.values())
     size, every = int(ctx.cfg["size"]), int(ctx.cfg["test_every"])
+    W, H = int(frames_index(ctx.work)["width"]), int(frames_index(ctx.work)["height"])
     frames, evals = [], []
     for tf in track["frames"]:
         if not tf["ok"]:
             continue
-        crop = face_crop(tf["landmarks2d"])
+        crop = face_crop(tf["landmarks2d"]) if ctx.cfg.get("crop", "face") == "face" else full_crop(W, H)
         rgb = read_rgb(ctx.work / "ingest" / "frames" / files[tf["index"]])
         alpha = read_gray(alphas / frame_name(tf["index"]))
         rgba = crop_image(np.dstack([rgb, alpha]), crop, size)
@@ -299,7 +306,7 @@ def write_colmap(ctx: Context) -> int:
 WRITERS = {"likeness-splat": write_likeness_splat, "nerfstudio": write_nerfstudio, "colmap": write_colmap}
 
 
-@stage("export", config=("formats", "size", "test_every", "mode"),
+@stage("export", config=("formats", "size", "test_every", "mode", "crop"),
        depends=("ingest", "intrinsics", "track", "segment", "matte", "smooth", "priors", "cameras"))
 def run(ctx: Context) -> dict:
     unknown = set(ctx.cfg["formats"]) - set(WRITERS)

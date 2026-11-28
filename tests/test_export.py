@@ -174,3 +174,17 @@ def test_face_region_is_the_eroded_hull():
     m = export.face_region(pts, 256) > 0
     r = 60 - round(export.EVAL_ERODE * 256)
     assert m[128, 128] and m[128, 128 + r - 2] and not m[128, 128 + r + 2]
+
+
+def test_full_crop_keeps_the_framing():
+    assert export.full_crop(512, 512) == (0.0, 0.0, 512.0)
+    assert export.full_crop(1920, 1080) == (420.0, 0.0, 1080.0)
+
+
+def test_cli_set_overrides(tmp_path):
+    from likeness_capture.cli import _parse_run, config_from_args
+
+    a = _parse_run([str(tmp_path / "v.mp4"), "--out", str(tmp_path / "o"), "--set", "drop_blurry=0",
+                    "--set", "prompt=auto", "--holdout-tail", "350", "--crop", "full"])
+    cfg = config_from_args(a)
+    assert cfg["drop_blurry"] == 0 and cfg["prompt"] == "auto" and cfg["holdout_tail"] == 350 and cfg["crop"] == "full"

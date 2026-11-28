@@ -10,6 +10,9 @@ Selection, in order:
    identical; encoder-duplicated frames and still periods score above ~0.99.
 4. ``max_frames``: if more remain, subsample evenly in time.
 
+Held-out frames: ``holdout`` frames spread over the clip with a ``holdout_guard`` window training can't use, or,
+with ``holdout_tail`` N, the last N source frames (a benchmark protocol such as INSTA's last 350).
+
 In avatar mode the selection looks at the face, not the whole frame (``face_select``, on by default): MediaPipe
 finds the face in every strided frame, frames without a face are dropped (cut-aways, slides, the subject
 leaving), sharpness is measured on the face crop, and a frame counts as a duplicate only if neither its
@@ -256,7 +259,7 @@ def holdout_positions(times: np.ndarray, eligible: np.ndarray, n: int, skip_s: f
 
 
 @stage("ingest", config=("max_side", "stride", "max_frames", "drop_blurry", "dedupe", "mode", "face_select",
-                         "face_change", "blend_change", "holdout", "holdout_guard", "holdout_skip"))
+                         "face_change", "blend_change", "holdout", "holdout_guard", "holdout_skip", "holdout_tail"))
 def run(ctx: Context) -> dict:
     cfg = ctx.cfg
     stride = max(1, int(cfg["stride"]))
@@ -302,10 +305,16 @@ def run(ctx: Context) -> dict:
 
     # Held-out frames (fixed, see holdout_positions) and a guard window around them that training may not use,
     # so near-identical neighbours don't leak the answer.
-    held = holdout_positions(times, has_face, int(cfg.get("holdout", 0)), float(cfg.get("holdout_skip", 0.0)))
-    usable = np.ones(n, bool)
-    for h in held:
-        usable &= np.abs(times - times[h]) > float(cfg.get("holdout_guard", 0.0))
+    tail = int(cfg.get("holdout_tail", 0))
+    if tail > 0:
+        # Benchmark protocol (e.g. INSTA: the last 350 frames of each video are the test set).
+        usable = np.asarray(source_idx) < total - tail
+        held = np.flatnonzero(~usable & has_face)
+    else:
+        held = holdout_positions(times, has_face, int(cfg.get("holdout", 0)), float(cfg.get("holdout_skip", 0.0)))
+        usable = np.ones(n, bool)
+        for h in held:
+            usable &= np.abs(times - times[h]) > float(cfg.get("holdout_guard", 0.0))
     pool = np.flatnonzero(usable)
 
     if by_face:
@@ -340,5 +349,5 @@ def run(ctx: Context) -> dict:
                                      "source_kind": src.kind, "frames": frames})
     return {"source_kind": src.kind, "source_frames": total, "after_stride": n,
             "selection": "face" if by_face else "frame", **dropped,
-            "dropped_guard": int(n - len(pool) - len(held)) if len(held) else 0,
+            "dropped_guard": int(n - len(pool) - len(held)) if len(held) and not tail else 0,
             "kept": len(train), "holdout": len(held), "width": w, "height": h, "fps": round(src.fps, 3)}

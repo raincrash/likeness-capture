@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -26,8 +27,10 @@ DEFAULTS: dict = {
     "blend_change": 0.1,  # ... or this change in any expression score
     # held-out evaluation frames (see stages/ingest.py and likeness_capture.evaluate)
     "holdout": 30,  # source frames held out from training, spread evenly in time
-    "holdout_guard": 0.5,  # seconds around each held-out frame that training may not use
+    "holdout_guard": 0.2,  # seconds around each held-out frame that training may not use
     "holdout_skip": 2.0,  # no held-out frames in the first seconds (likeness calibrates on them)
+    "holdout_tail": 0,  # > 0: hold out the last N source frames instead (benchmark protocols, e.g. INSTA's 350)
+    "crop": "face",  # export: square crop around the face, or "full" (centred square of the frame)
     # intrinsics
     "hfov": None,  # degrees; None = estimate
     "intrinsics": "auto",  # auto | fixed | face
@@ -72,10 +75,14 @@ def _parse_run(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--no-head-crop", action="store_true", help="avatar mode: run SAM 2.1 and depth on full frames")
     p.add_argument("--trimap-scale", choices=["subject", "frame"])
     p.add_argument("--holdout", type=int, help="held-out evaluation frames (0 = none; default 30)")
+    p.add_argument("--holdout-tail", type=int, help="hold out the last N frames instead (INSTA protocol: 350)")
+    p.add_argument("--crop", choices=["face", "full"], help="export framing (full: frames already face-centred)")
     p.add_argument("--formats", help="comma-separated: likeness-splat,nerfstudio,colmap")
     p.add_argument("--allow-noncommercial", action="store_true")
     p.add_argument("--quick", action="store_true",
                    help="faster preview capture: float16, 1920 px, at most 600 frames (defaults favour accuracy)")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                   help="override any setting in DEFAULTS (VALUE parsed as JSON when possible), e.g. --set drop_blurry=0")
     p.add_argument("--from", dest="start", help="first stage to (re)run")
     p.add_argument("--to", dest="stop", help="last stage to run")
     p.add_argument("--force", action="store_true", help="ignore cached stage outputs")
@@ -104,9 +111,21 @@ def config_from_args(a: argparse.Namespace) -> dict:
         cfg["trimap_scale"] = a.trimap_scale
     if a.holdout is not None:
         cfg["holdout"] = a.holdout
+    if a.holdout_tail is not None:
+        cfg["holdout_tail"] = a.holdout_tail
+    if a.crop:
+        cfg["crop"] = a.crop
     if a.formats:
         cfg["formats"] = [f.strip() for f in a.formats.split(",") if f.strip()]
     cfg["allow_noncommercial"] = a.allow_noncommercial
+    for item in a.set:
+        key, _, value = item.partition("=")
+        if key not in DEFAULTS:
+            raise SystemExit(f"unknown setting {key!r}; settings: {', '.join(DEFAULTS)}")
+        try:
+            cfg[key] = json.loads(value)
+        except json.JSONDecodeError:
+            cfg[key] = value
     if a.quick:
         cfg.update(dtype="float16", max_side=min(cfg["max_side"], 1920), max_frames=min(cfg["max_frames"], 600))
     return cfg
