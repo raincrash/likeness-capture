@@ -24,7 +24,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from ..core.artifacts import alpha_dir, frame_name, frames_index, read_gray, read_json, read_rgb
+from ..core.artifacts import alpha_dir, frame_name, frames_index, load_array, read_gray, read_json, read_rgb
 from ..core.pipeline import ORDER, Context, stage
 
 SHEET = 24  # frames in the contact sheet
@@ -141,9 +141,9 @@ def _contact_sheet(work: Path) -> str:
         if alpha_path and alpha_path.exists():
             rgb = alpha_overlay(rgb, read_gray(alpha_path))
         imgs = [f'<img src="{jpeg_data_uri(_thumb(rgb))}" alt="frame {f["index"]}">']
-        dpath = depth / frame_name(f["index"], "npy")
-        if dpath.exists():
-            imgs.append(f'<img src="{jpeg_data_uri(_thumb(depth_colour(np.load(dpath))))}" alt="depth {f["index"]}">')
+        d = load_array(depth, Path(frame_name(f["index"])).stem)
+        if d is not None:
+            imgs.append(f'<img src="{jpeg_data_uri(_thumb(depth_colour(d)))}" alt="depth {f["index"]}">')
         t = f.get("time")
         caption = f'#{f["index"]} · src {f["source_index"]}' + (f" · {t:.2f}s" if t is not None else "")
         cells.append(f'<figure>{"".join(imgs)}<figcaption>{caption}</figcaption></figure>')

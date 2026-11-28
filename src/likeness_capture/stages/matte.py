@@ -22,7 +22,7 @@ import numpy as np
 
 from ..core.artifacts import read_gray, read_rgb, write_image
 from ..core.pipeline import Context, stage
-from ..core.weights import REGISTRY, resolve
+from ..core.weights import card_for, resolve
 from ..models.common import to_dtype
 from ..models.vitmatte import VitMatteForImageMatting, load, preprocess
 
@@ -98,7 +98,7 @@ def run(ctx: Context) -> dict:
             shutil.copyfile(masks_dir / f.name, out / f.name)
         return {"frames": len(frames), "model": "none"}
 
-    ctx.licenses.use(REGISTRY[name], allow_noncommercial=ctx.cfg["allow_noncommercial"])
+    ctx.licenses.use(card_for(name), allow_noncommercial=ctx.cfg["allow_noncommercial"])
     model = _load_model(name, ctx.cfg["dtype"])
     dtype = to_dtype(ctx.cfg["dtype"])
     unknown = 0.0

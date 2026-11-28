@@ -115,8 +115,20 @@ def test_nerfstudio_cameras(avatar):
         Xcv = Xgl[:3] * [1, -1, -1]
         uv = [F * Xcv[0] / Xcv[2] + W / 2, F * Xcv[1] / Xcv[2] + H / 2]
         assert np.allclose(uv, project(*pose(k), F, F, W / 2, H / 2, NOSE)[0])
-        assert (avatar.out / fr["mask_path"]).exists() and np.load(avatar.out / fr["depth_file_path"]).dtype == np.float32
+        assert (avatar.out / fr["mask_path"]).exists()
+        # 16-bit PNG depth (as nerfstudio reads it) times the frame's scale gives the depth back (1.0 here).
+        depth = cv2.imread(str(avatar.out / fr["depth_file_path"]), cv2.IMREAD_ANYDEPTH)
+        assert depth.dtype == np.uint16 and np.allclose(depth * fr["depth_scale"], 1.0, atol=1e-4)
     assert np.asarray(Image.open(avatar.out / "images" / "000000.png")).shape == (H, W, 4)
+    assert not {"train_filenames", "val_filenames", "test_filenames"} & set(tf)  # nothing held out: no split
+
+
+def test_depth_png_round_trip(tmp_path):
+    d = np.random.default_rng(0).uniform(0, 7.5, (20, 30))
+    d[:5] = 0  # unknown
+    scale = export.write_depth_png(tmp_path / "d.png", d)
+    back = cv2.imread(str(tmp_path / "d.png"), cv2.IMREAD_ANYDEPTH) * scale
+    assert np.abs(back - d).max() <= scale / 2 + 1e-12 and (back[:5] == 0).all()
 
 
 def test_colmap_text(tmp_path):
@@ -124,7 +136,8 @@ def test_colmap_text(tmp_path):
     write_image(ctx.work / "ingest" / "frames" / "000000.png", np.zeros((H, W, 3), np.uint8))
     write_image(ctx.work / "ingest" / "frames" / "000001.png", np.zeros((H, W, 3), np.uint8))
     write_json(ctx.work / "ingest" / "frames.json", {"fps": 30, "width": W, "height": H, "source_frames": 2, "frames": [
-        {"index": i, "file": frame_name(i), "source_index": i, "time": 0, "sharpness": 1} for i in range(2)]})
+        {"index": i, "file": frame_name(i), "source_index": i, "time": 0, "sharpness": 1, "holdout": i == 1}
+        for i in range(2)]})
     R, t = pose(2)
     cam = {"model": "SIMPLE_RADIAL", "width": W, "height": H, "fx": F, "fy": F, "cx": 321.0, "cy": 239.0, "k1": -0.01}
     write_json(ctx.work / "cameras" / "cameras.json", {"frames": [
@@ -144,8 +157,11 @@ def test_colmap_text(tmp_path):
                    [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
     assert np.allclose(Rq, R) and np.allclose(tv, t)
     assert (sparse / "points3D.txt").read_text().splitlines()[1] == "1 1 2 3 255 0 10 0"
+    assert (sparse / "test.txt").read_text() == "000001.png\n"  # the held-out frame
     tf = read_json(ctx.out / "transforms.json")
     assert tf["k1"] == -0.01 and "mask_path" not in tf["frames"][0]  # no alpha in this run
+    assert tf["train_filenames"] == ["images/000000.png"]
+    assert tf["val_filenames"] == tf["test_filenames"] == ["images/000001.png"]
 
 
 def test_likeness_splat_needs_avatar_mode(tmp_path):
@@ -168,6 +184,40 @@ def test_holdout_frames_are_the_test_split_with_face_regions(avatar):
         assert face.shape == (256, 256) and set(np.unique(face)) <= {0, 255} and 0 < (face > 0).mean() < 0.5
 
 
+def test_nerfstudio_split_follows_holdout(avatar):
+    meta = read_json(avatar.work / "ingest" / "frames.json")
+    for f in meta["frames"]:
+        f["holdout"] = f["index"] in (1, 4)
+    write_json(avatar.work / "ingest" / "frames.json", meta)
+    avatar.cfg["formats"] = ["nerfstudio"]
+    export.run(avatar)
+    tf = read_json(avatar.out / "transforms.json")
+    assert tf["train_filenames"] == [f"images/{frame_name(i)}" for i in (0, 2, 5)]  # frame 3 is not tracked
+    assert tf["test_filenames"] == tf["val_filenames"] == ["images/000001.png", "images/000004.png"]
+
+
+def test_no_eval_regions_without_holdout(avatar):
+    """Every test_every-th frame has training neighbours, so it's no held-out set: no eval/ to score it with."""
+    export.run(avatar)
+    assert [f["split"] for f in read_json(avatar.out / "frames.json")["frames"]].count("test") == 2
+    assert not (avatar.out / "eval").exists()
+
+
+def test_export_deletes_only_what_it_wrote(avatar):
+    mine = [avatar.out / "000123.png", avatar.out / "images" / "mine.png", avatar.out / "eval" / "notes.txt"]
+    for p in mine:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("the user's")
+    export.run(avatar)
+    avatar.cfg["formats"] = ["likeness-splat"]
+    export.run(avatar)  # the nerfstudio files of the first export go, the user's files stay
+    assert all(p.read_text() == "the user's" for p in mine)
+    assert not (avatar.out / "transforms.json").exists() and not (avatar.out / "depth").exists()
+    assert sorted(p.name for p in (avatar.out / "images").iterdir()) == ["mine.png"]
+    written = read_json(avatar.work / "export-written.json")
+    assert "frames.json" in written and "000000.png" in written and "000123.png" not in written
+
+
 def test_face_region_is_the_eroded_hull():
     a = np.linspace(0, 2 * np.pi, 100, endpoint=False)
     pts = np.stack([128 + 60 * np.cos(a), 128 + 60 * np.sin(a)], 1)
@@ -187,4 +237,6 @@ def test_cli_set_overrides(tmp_path):
     a = _parse_run([str(tmp_path / "v.mp4"), "--out", str(tmp_path / "o"), "--set", "drop_blurry=0",
                     "--set", "prompt=auto", "--holdout-tail", "350", "--crop", "full"])
     cfg = config_from_args(a)
+    assert cfg["formats"] == ["likeness-splat"]  # avatar mode: no full-frame exports unless asked
+    assert config_from_args(_parse_run([str(tmp_path), "--out", "o", "--scene"]))["formats"] == ["nerfstudio", "colmap"]
     assert cfg["drop_blurry"] == 0 and cfg["prompt"] == "auto" and cfg["holdout_tail"] == 350 and cfg["crop"] == "full"

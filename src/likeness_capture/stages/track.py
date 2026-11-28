@@ -4,7 +4,8 @@ frame -> ``track/track.json`` (format in core.artifacts).
 MediaPipe's Face Landmarker runs over the ingest frames in order (VIDEO mode, timestamps from frames.json).
 The neutral face is calibrated on the first 1.5 s, as in likeness, then every frame is driven with
 likeness-splat's capture settings and its camera refined by PnP with the intrinsics stage's camera
-(``ict.tracker.track_faces``). The MediaPipe model must already be on disk (``likeness-capture fetch
+(``ict.tracker.track_faces``). Held-out frames are tracked too (they need cameras and weights) but don't
+shape the identity. The MediaPipe model must already be on disk (``likeness-capture fetch
 mediapipe-face-landmarker``); nothing is downloaded.
 """
 
@@ -47,6 +48,7 @@ def run(ctx: Context) -> dict:
         load_landmark_model(), detections, times, [f["index"] for f in frames], W, H,
         Intrinsics(k["fx"], k["fy"], k["cx"], k["cy"]), calibration_s=CALIBRATION_S,
         options=replace(CAPTURE_DRIVE, smoothing=float(ctx.cfg.get("track_smoothing", CAPTURE_DRIVE.smoothing))),
+        holdout=[bool(f.get("holdout")) for f in frames],
     )
     write_json(ctx.dir("track") / "track.json", track)
     ok = [f for f in track["frames"] if f["ok"]]

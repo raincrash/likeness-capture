@@ -1,5 +1,5 @@
 // Parity fixture: runs likeness's FaceDriver (src/driver.ts) and likeness-splat's PnP and expression fit
-// (src/pnp.ts, src/expressionFit.ts) on a fixed synthetic input and writes inputs and outputs to
+// (reference/pnp.ts, reference/expressionFit.ts) on a fixed synthetic input and writes inputs and outputs to
 // ts_parity.json, which tests/test_fit.py and tests/test_pnp.py compare the Python port against.
 //
 // Needs the likeness and likeness-splat checkouts next to this repo (../likeness, ../likeness-splat).
@@ -16,8 +16,8 @@ import { LandmarkModel, type LandmarkModelMeta } from "../../../likeness/src/lan
 import { FaceDriver, defaultDriveOptions, type DriveOptions } from "../../../likeness/src/driver.ts";
 import { MEDIAPIPE_BLENDSHAPES, type TrackFrame } from "../../../likeness/src/mpConstants.ts";
 import { headPose } from "../../../likeness/src/frameBuilder.ts";
-import { cameraFromHead, refinePose, posedLandmarks } from "../../../likeness-splat/src/pnp.ts";
-import { fitExpressions, refineFrame } from "../../../likeness-splat/src/expressionFit.ts";
+import { cameraFromHead, refinePose, posedLandmarks } from "../../../likeness-splat/reference/pnp.ts";
+import { fitExpressions, refineFrame } from "../../../likeness-splat/reference/expressionFit.ts";
 import { FAITHFUL_DRIVE } from "../../../likeness-splat/src/tracking.ts";
 
 const [assetDir, outFile] = process.argv.slice(2);

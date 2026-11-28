@@ -14,7 +14,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from likeness_capture.core.artifacts import alpha_dir, frame_name, read_gray, read_json, read_rgb
+from likeness_capture.core.artifacts import alpha_dir, frame_name, load_array, read_gray, read_json, read_rgb
 from likeness_capture.ict.model import load_ict
 from likeness_capture.stages.export import crop_image, face_crop
 
@@ -101,10 +101,10 @@ def main() -> None:
         checker = (((yy + xx) % 2) * 40 + 150)[..., None]
         tiles.append((tiles[0] * al + checker * (1 - al)).astype(np.uint8))
         tiles.append(crop_image(mesh, crop, TILE))
-        depth_path = work / "priors" / "depth" / f"{name[:-4]}.npy"
-        if depth_path.exists():
-            d = crop_image(np.load(depth_path).astype(np.float32), crop, TILE)
-            n = crop_image(np.load(work / "priors" / "normals" / f"{name[:-4]}.npy").astype(np.float32), crop, TILE)
+        depth = load_array(work / "priors" / "depth", name[:-4])
+        if depth is not None:
+            d = crop_image(depth.astype(np.float32), crop, TILE)
+            n = crop_image(load_array(work / "priors" / "normals", name[:-4]).astype(np.float32), crop, TILE)
             valid = (al[..., 0] > 0.5) & (d > 0)
             tiles.append(_inferno(d, valid))
             nrm = ((n * [1, -1, -1] + 1) * 127.5).clip(0, 255).astype(np.uint8)  # OpenCV -> view-space colours

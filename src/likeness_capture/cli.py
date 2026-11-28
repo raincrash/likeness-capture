@@ -49,7 +49,7 @@ DEFAULTS: dict = {
     # export
     "size": 512,
     "test_every": 10,
-    "formats": ["likeness-splat", "nerfstudio"],
+    "formats": ["likeness-splat"],  # avatar mode; scene mode exports nerfstudio + colmap. Add more with --formats
     "allow_noncommercial": False,
     "dtype": "float32",  # accuracy first: float16 moves alpha by up to 28/255 at hair edges
 }
@@ -138,21 +138,27 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     cmd, rest = argv[0], argv[1:]
     if cmd == "run":
-        from .core.pipeline import Context, run
+        from .core.pipeline import Context, StageError, run
 
         a = _parse_run(rest)
         ctx = Context(source=a.source, out=a.out, cfg=config_from_args(a))
-        run(ctx, start=a.start, stop=a.stop, force=a.force)
+        try:
+            run(ctx, start=a.start, stop=a.stop, force=a.force)
+        except StageError as e:
+            raise SystemExit(f"error: {e}") from None
         total = sum(ctx.timings.values())
         print(f"done: {a.out} ({total:.1f}s)")
         return 0
     if cmd in ("fetch", "models"):
         from . import models  # noqa: F401  (registers model cards)
-        from .core.weights import REGISTRY, fetch, resolve
+        from .core.weights import REGISTRY, card_for, fetch, resolve
 
         if cmd == "fetch":
             for name in rest:
-                card = REGISTRY[name]
+                try:
+                    card = card_for(name)
+                except KeyError as e:
+                    raise SystemExit(f"error: {e.args[0]}") from None
                 print(f"{name}: {card.weights} ({card.licence})")
                 print(f"  -> {fetch(name)}")
             return 0

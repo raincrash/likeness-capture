@@ -15,13 +15,13 @@ import time
 import mlx.core as mx
 import numpy as np
 
+from likeness_capture.models.common import to_dtype
 from likeness_capture.models.sam2 import Sam2Config, Sam2Video, Sam2VideoModel
 
 BACKBONES = {
     "small": dict(blocks_per_stage=[1, 2, 11, 2], global_attention_blocks=[7, 10, 13]),
     "tiny": dict(blocks_per_stage=[1, 2, 7, 2], global_attention_blocks=[5, 7, 9]),
 }
-DTYPES = {"float32": mx.float32, "float16": mx.float16, "bfloat16": mx.bfloat16}
 
 
 def encoder_ms(model: Sam2VideoModel, dtype: mx.Dtype, iters: int) -> float:
@@ -65,9 +65,9 @@ def main() -> None:
         cfg = Sam2Config.from_dict({"vision_config": {"backbone_config": BACKBONES[name]}})
         model = Sam2VideoModel(cfg)
         for dtype in a.dtypes:
-            model.set_dtype(DTYPES[dtype])
+            model.set_dtype(to_dtype(dtype))
             mx.reset_peak_memory()
-            enc = encoder_ms(model, DTYPES[dtype], a.iters)
+            enc = encoder_ms(model, to_dtype(dtype), a.iters)
             prop = propagate_ms(model, a.frames)
             print(f"  hiera-{name:5s} {dtype:8s} encoder {enc:7.1f} ms/frame   propagate {prop:7.1f} ms/frame"
                   f"   peak {mx.get_peak_memory() / 2**30:.2f} GB")

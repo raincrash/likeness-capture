@@ -16,13 +16,20 @@ def register(card: ModelCard) -> ModelCard:
     return card
 
 
+def card_for(name: str) -> ModelCard:
+    """The registered model card, or a KeyError listing the known names."""
+    if name not in REGISTRY:
+        raise KeyError(f"unknown model {name!r}; models: {', '.join(REGISTRY)}")
+    return REGISTRY[name]
+
+
 def weights_root() -> Path:
     return Path(os.environ.get("LIKENESS_CAPTURE_WEIGHTS", Path.home() / ".cache" / "likeness-capture"))
 
 
 def resolve(name: str, filename: str | None = None) -> Path:
     """Local folder (or file) holding a model's weights. Raises with the fetch command if absent."""
-    card = REGISTRY[name]
+    card = card_for(name)
     local = weights_root() / name
     if local.is_dir() and any(local.iterdir()):
         target = local / filename if filename else local
@@ -44,8 +51,11 @@ def resolve(name: str, filename: str | None = None) -> Path:
     )
 
 
+FETCH_TIMEOUT_S = 60  # per network read, not for the whole download
+
+
 def fetch(name: str) -> Path:
-    card = REGISTRY[name]
+    card = card_for(name)
     if card.url:
         import shutil
         import ssl
@@ -57,8 +67,12 @@ def fetch(name: str) -> Path:
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".part")
         ssl_ctx = ssl.create_default_context(cafile=certifi.where())
-        with urllib.request.urlopen(card.url, context=ssl_ctx) as r, open(tmp, "wb") as f:
-            shutil.copyfileobj(r, f)
+        try:
+            with urllib.request.urlopen(card.url, context=ssl_ctx, timeout=FETCH_TIMEOUT_S) as r, open(tmp, "wb") as f:
+                shutil.copyfileobj(r, f)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         tmp.replace(dest)
         return dest.parent
     if not card.weights:

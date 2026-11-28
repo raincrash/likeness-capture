@@ -144,3 +144,45 @@ def test_holdout_tail_is_the_end_of_the_clip(tmp_path, synthetic_video, monkeypa
     train = [f["source_index"] for f in frames if not f["holdout"]]
     assert held == list(range(VIDEO_FRAMES - 10, VIDEO_FRAMES)) and summary["holdout"] == 10
     assert max(train) < VIDEO_FRAMES - 10
+
+
+def test_image_folder_of_mixed_sizes_is_refused(tmp_path):
+    src = tmp_path / "imgs"
+    write_image(src / "a.png", np.zeros((50, 80, 3), np.uint8))
+    write_image(src / "b.png", np.zeros((80, 50, 3), np.uint8))
+    with pytest.raises(ValueError, match=r"b.png is 50x80 but a.png is 80x50"):
+        ingest.run(make_ctx(tmp_path, src, mode="scene", holdout=0))
+
+
+def test_unreadable_first_image(tmp_path):
+    src = tmp_path / "imgs"
+    src.mkdir()
+    (src / "a.png").write_bytes(b"not a png")
+    with pytest.raises(ValueError, match="cannot read image .*a.png"):
+        ingest.Source(src, 100)
+
+
+def test_photo_folder_with_default_holdout_keeps_most_frames_for_training(tmp_path):
+    """100 photos, the defaults (30 held out, guard and skip sized for 30 fps video): most still train."""
+    from likeness_capture.cli import DEFAULTS
+
+    src = tmp_path / "imgs"
+    rng = np.random.default_rng(0)
+    for i in range(100):
+        write_image(src / f"{i:03d}.png", rng.integers(0, 255, (24, 32, 3), np.uint8))
+    ctx = make_ctx(tmp_path, src, mode="scene")
+    summary = ingest.run(ctx)
+    assert summary["holdout"] == DEFAULTS["holdout"] == 30
+    assert summary["kept"] >= 60  # 70 not held out, less the blurriest 10%
+    guard, skip = ingest.folder_windows(100 / ingest.FOLDER_FPS, 30, DEFAULTS["holdout_guard"],
+                                        DEFAULTS["holdout_skip"])
+    assert skip + 2 * 30 * guard == pytest.approx(ingest.FOLDER_WINDOWS * 100 / ingest.FOLDER_FPS)
+    # A long folder keeps the video windows.
+    assert ingest.folder_windows(10_000 / ingest.FOLDER_FPS, 30, 0.2, 2.0) == (0.2, 2.0)
+
+
+def test_ffmpeg_failure_keeps_its_message(tmp_path):
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"\0" * 1000)
+    with pytest.raises(RuntimeError, match=r"ffmpeg failed on .*bad.mp4 \(exit \d+\): \S"):
+        list(ingest._video_frames(bad, (16, 16)))

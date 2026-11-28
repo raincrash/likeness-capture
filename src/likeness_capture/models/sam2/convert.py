@@ -12,10 +12,10 @@ from pathlib import Path
 import mlx.core as mx
 import numpy as np
 
+from ..common import to_dtype
 from .config import Sam2Config
 from .model import Sam2VideoModel
 
-DTYPES = {"float32": mx.float32, "float16": mx.float16, "bfloat16": mx.bfloat16}
 
 # Mask prompts are not ported (mask_embed, mask_downsample); no_memory_positional_encoding is unused upstream too.
 IGNORED_PREFIXES = ("prompt_encoder.mask_embed.", "mask_downsample.", "no_memory_positional_encoding")
@@ -46,7 +46,7 @@ def model_from_state_dict(config: dict | Sam2Config, state: dict, dtype: str = "
     model = Sam2VideoModel(cfg)
     model.load_weights(list(convert_state_dict(state).items()), strict=True)
     if dtype != "float32":
-        model.set_dtype(DTYPES[dtype])
+        model.set_dtype(to_dtype(dtype))
     mx.eval(model.parameters())
     return model
 

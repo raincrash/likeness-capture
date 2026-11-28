@@ -89,3 +89,26 @@ def test_registration():
     assert st.enabled({"mode": "avatar"}) and not st.enabled({"mode": "scene"})
     st = pipeline.STAGES["intrinsics"]
     assert st.config_keys == ("intrinsics", "hfov", "mode") and st.depends == ("ingest",)
+
+
+def test_identity_refit_skips_held_out_frames(lm, clip, monkeypatch):
+    """Held-out frames are tracked (they need cameras) but must not shape the identity."""
+    from likeness_capture.ict import tracker
+    from likeness_capture.ict.fit import observed_landmarks
+
+    dets = clip[0][:40]
+    held = [i % 2 == 1 for i in range(len(dets))]
+    used = []
+    real = tracker.refine_identity_2d
+
+    def spy(cams, lm_, weights, observed, *a, **k):
+        used.extend(observed)
+        return real(cams, lm_, weights, observed, *a, **k)
+
+    monkeypatch.setattr(tracker, "refine_identity_2d", spy)
+    f = focal_from_fov(W, HFOV)
+    out = track_faces(lm, dets, [k / 30 for k in range(len(dets))], list(range(len(dets))), W, H,
+                      Intrinsics(f, f, W / 2, H / 2), holdout=held)
+    held_obs = [observed_landmarks(lm, d.pixels(W, H)) for d, h in zip(dets, held) if h]
+    assert len(used) == 20 and not any(np.array_equal(u, o) for u in used for o in held_obs)
+    assert all(fr["ok"] for fr in out["frames"])  # held-out frames still get cameras

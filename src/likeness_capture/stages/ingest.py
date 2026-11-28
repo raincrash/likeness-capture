@@ -13,6 +13,13 @@ Selection, in order:
 Held-out frames: ``holdout`` frames spread over the clip with a ``holdout_guard`` window training can't use, or,
 with ``holdout_tail`` N, the last N source frames (a benchmark protocol such as INSTA's last 350).
 
+Image folders have no timing: they are given a nominal FOLDER_FPS, so the guard and skip windows count frames
+(``holdout_guard * FOLDER_FPS`` frames either side, ``holdout_skip * FOLDER_FPS`` frames at the start). Sized for
+video, those windows would swallow a photo collection (100 photos, 30 held out, guards of 6 frames), so for a
+folder both are shrunk by one factor until together they cover at most a quarter of it
+(``folder_windows``); a folder of several thousand frames keeps the video defaults. All images in a folder must
+have the same size.
+
 In avatar mode the selection looks at the face, not the whole frame (``face_select``, on by default): MediaPipe
 finds the face in every strided frame, frames without a face are dropped (cut-aways, slides, the subject
 leaving), sharpness is measured on the face crop, and a frame counts as a duplicate only if neither its
@@ -31,6 +38,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -50,6 +58,7 @@ THUMB = 32  # dedupe thumbnail size (pixels per side)
 FACE_CROP = 256  # face sharpness is measured on the face crop resized to this size
 FACE_CROP_SCALE = 1.2  # face crop side, as a multiple of the landmark box's larger side
 FOLDER_FPS = 30.0  # nominal frame rate recorded for image folders (they have no timing)
+FOLDER_WINDOWS = 0.25  # an image folder's guard and skip windows cover at most this fraction of it
 
 
 def probe_video(path: Path) -> dict:
@@ -86,34 +95,44 @@ def _video_frames(path: Path, size: tuple[int, int]) -> Iterator[np.ndarray]:
     w, h = size
     cmd = [FFMPEG, "-v", "error", "-i", str(path), "-map", "0:v:0", "-fps_mode", "passthrough",
            "-vf", f"scale={w}:{h}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    nbytes = w * h * 3
-    finished = False
-    try:
-        while True:
-            buf = proc.stdout.read(nbytes)
-            if len(buf) < nbytes:
-                finished = True
-                break
-            yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
-    finally:
-        if not finished:  # the consumer stopped early
-            proc.kill()
-        proc.stdout.close()
-        err = proc.stderr.read().decode(errors="replace")
-        proc.stderr.close()
-        code = proc.wait()
+    # stderr goes to a file: a pipe nobody reads fills up on a chatty decoder and blocks ffmpeg.
+    with tempfile.TemporaryFile() as log:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log)
+        nbytes = w * h * 3
+        finished = False
+        try:
+            while True:
+                buf = proc.stdout.read(nbytes)
+                if len(buf) < nbytes:
+                    finished = True
+                    break
+                yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+        finally:
+            if not finished:  # the consumer stopped early
+                proc.kill()
+            proc.stdout.close()
+            code = proc.wait()
+            log.seek(0)
+            err = log.read().decode(errors="replace")
     if code != 0:
         raise RuntimeError(f"ffmpeg failed on {path} (exit {code}): {err.strip()}")
 
 
-def _image_frames(files: list[Path], size: tuple[int, int]) -> Iterator[np.ndarray]:
+def _read_image(f: Path) -> np.ndarray:
+    img = cv2.imread(str(f), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError(f"cannot read image {f}")
+    return img
+
+
+def _image_frames(files: list[Path], native: tuple[int, int], size: tuple[int, int]) -> Iterator[np.ndarray]:
+    """Decode the images as RGB at ``size``; they must all be ``native`` (w, h), the first image's size."""
     for f in files:
-        img = cv2.imread(str(f), cv2.IMREAD_COLOR)
-        if img is None:
-            raise ValueError(f"cannot read image {f}")
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        if (img.shape[1], img.shape[0]) != size:
+        img = cv2.cvtColor(_read_image(f), cv2.COLOR_BGR2RGB)
+        if (img.shape[1], img.shape[0]) != native:
+            raise ValueError(f"{f} is {img.shape[1]}x{img.shape[0]} but {files[0].name} is {native[0]}x{native[1]}: "
+                             "an image folder must hold frames of one size (one camera)")
+        if native != size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
         yield img
 
@@ -127,7 +146,7 @@ class Source:
             self.files = sorted(p for p in self.path.iterdir() if p.suffix.lower() in IMAGE_EXTS)
             if not self.files:
                 raise ValueError(f"no images in {self.path}")
-            first = cv2.imread(str(self.files[0]), cv2.IMREAD_COLOR)
+            first = _read_image(self.files[0])
             self.kind, self.fps = "images", FOLDER_FPS
             self.width, self.height, self.count = first.shape[1], first.shape[0], len(self.files)
         else:
@@ -138,7 +157,7 @@ class Source:
 
     def frames(self) -> Iterator[np.ndarray]:
         if self.kind == "images":
-            return _image_frames(self.files, self.size)
+            return _image_frames(self.files, (self.width, self.height), self.size)
         return _video_frames(self.path, self.size)
 
 
@@ -258,6 +277,15 @@ def holdout_positions(times: np.ndarray, eligible: np.ndarray, n: int, skip_s: f
     return cand[np.unique(np.round(np.linspace(0, len(cand) - 1, min(n, len(cand)))).astype(int))]
 
 
+def folder_windows(duration_s: float, n: int, guard_s: float, skip_s: float) -> tuple[float, float]:
+    """(guard_s, skip_s) for an image folder of ``duration_s`` nominal seconds and ``n`` held-out frames: both
+    scaled by one factor so that the skip window plus the n guard windows (2 guard_s each) cover at most
+    FOLDER_WINDOWS of the folder."""
+    cost = skip_s + 2 * guard_s * n
+    s = min(1.0, FOLDER_WINDOWS * duration_s / cost) if cost > 0 else 1.0
+    return guard_s * s, skip_s * s
+
+
 @stage("ingest", config=("max_side", "stride", "max_frames", "drop_blurry", "dedupe", "mode", "face_select",
                          "face_change", "blend_change", "holdout", "holdout_guard", "holdout_skip", "holdout_tail"))
 def run(ctx: Context) -> dict:
@@ -311,10 +339,14 @@ def run(ctx: Context) -> dict:
         usable = np.asarray(source_idx) < total - tail
         held = np.flatnonzero(~usable & has_face)
     else:
-        held = holdout_positions(times, has_face, int(cfg.get("holdout", 0)), float(cfg.get("holdout_skip", 0.0)))
+        n_held = int(cfg.get("holdout", 0))
+        guard, skip = float(cfg.get("holdout_guard", 0.0)), float(cfg.get("holdout_skip", 0.0))
+        if src.kind == "images":
+            guard, skip = folder_windows(total / src.fps, n_held, guard, skip)
+        held = holdout_positions(times, has_face, n_held, skip)
         usable = np.ones(n, bool)
         for h in held:
-            usable &= np.abs(times - times[h]) > float(cfg.get("holdout_guard", 0.0))
+            usable &= np.abs(times - times[h]) > guard
     pool = np.flatnonzero(usable)
 
     if by_face:

@@ -125,3 +125,17 @@ def test_flat_cost_is_not_confident():
     sharp = [(h, 1.0 + 2.0 * abs(np.log(h / 55))) for h in np.geomspace(8, 100, 16)]
     assert intrinsics.fov_sharpness(flat, 25.0, 3.6) < intrinsics.MIN_RMS_RISE
     assert intrinsics.fov_sharpness(sharp, 55.0, 1.0) > intrinsics.MIN_RMS_RISE
+
+
+def test_fov_frames_skip_held_out_frames(tmp_path, monkeypatch, lm):
+    n = 120
+    dets, _, _ = talking_head(lm, n, 55.0, W, H, np.random.default_rng(3).normal(0, 1, lm.n_identity), seed=3)
+    ctx = make_ctx(tmp_path)
+    fake_ingest(ctx, n)
+    meta = json.loads((ctx.work / "ingest" / "frames.json").read_text())
+    for f in meta["frames"]:
+        f["holdout"] = f["index"] % 3 == 0
+    write_json(ctx.work / "ingest" / "frames.json", meta)
+    seen = fake_mediapipe(monkeypatch, tmp_path, dets)
+    intrinsics.run(ctx)
+    assert len(seen) == intrinsics.FACE_FRAMES and all(round(t * 30 / 1000) % 3 for t in seen)

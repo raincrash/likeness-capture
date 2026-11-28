@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from likeness_capture.cli import DEFAULTS
-from likeness_capture.core.artifacts import write_image, write_json
+from likeness_capture.core.artifacts import load_array, write_image, write_json
 from likeness_capture.core.pipeline import STAGES, Context
 from likeness_capture.core.weights import resolve
 from likeness_capture.models import DEPTH_ANYTHING_V2_SMALL as CARD
@@ -59,8 +59,8 @@ def test_priors_stage_writes_depth_and_normals(tmp_path, tiny_model):
     assert summary["model_input_hw"] == [308, 518]  # 120x200 -> fit width 518 (scale 2.59) -> multiples of 14
     assert ctx.licenses.entries[0]["licence"] == "Apache-2.0"
     for i in range(2):
-        depth = np.load(ctx.work / "priors" / "depth" / f"{i:06d}.npy")
-        normals = np.load(ctx.work / "priors" / "normals" / f"{i:06d}.npy")
+        depth = load_array(ctx.work / "priors" / "depth", f"{i:06d}")
+        normals = load_array(ctx.work / "priors" / "normals", f"{i:06d}")
         assert depth.dtype == np.float16 and depth.shape == (H, W) and (depth >= 0).all()
         assert normals.dtype == np.float16 and normals.shape == (H, W, 3)
         np.testing.assert_allclose(np.linalg.norm(normals.astype(np.float32), axis=-1), 1.0, atol=2e-3)
@@ -114,7 +114,7 @@ def test_pretrained_depth_orders_near_and_far(tmp_path):
     image = np.where(v[..., None] < 30, [150, 190, 240], np.where(checker[..., None], [200, 180, 140], [90, 70, 50]))
     write_image(ctx.work / "ingest" / "frames" / "000000.png", image.astype(np.uint8))
     priors.run(ctx)
-    depth = np.load(ctx.work / "priors" / "depth" / "000000.npy").astype(np.float32)
+    depth = load_array(ctx.work / "priors" / "depth", "000000").astype(np.float32)
     assert depth[-10:].mean() > depth[30:40].mean()
 
 
@@ -128,7 +128,7 @@ def test_avatar_mode_runs_on_the_head_crop(tmp_path, tiny_model):
     summary = priors.run(ctx)
     x0, y0, x1, y1 = summary["roi"]
     assert 40 < x0 < 52 and 68 < x1 < 80 and y1 < H  # around the face, not the full frame
-    depth = np.load(ctx.work / "priors" / "depth" / "000000.npy").astype(np.float32)
+    depth = load_array(ctx.work / "priors" / "depth", "000000").astype(np.float32)
     inside = np.zeros((H, W), bool)
     inside[y0:y1, x0:x1] = True
     assert (depth[~inside] == 0).all() and np.abs(depth[inside]).max() > 0  # random weights: values arbitrary

@@ -4,7 +4,7 @@
 
 - ``"fixed"`` (or any run with ``cfg["hfov"]`` set): fx from that horizontal field of view.
 - ``"face"``, and ``"auto"`` in avatar mode: the focal length is estimated by fitting the ICT face to
-  MediaPipe's landmarks on ~30 frames spread across the clip, searching the field of view that minimises
+  MediaPipe's landmarks on ~60 training frames spread across the clip, searching the field of view that minimises
   the total PnP reprojection error (identity fitted jointly; see ``ict.fit.estimate_hfov``). If too few
   frames show a face, it falls back to likeness's 65 degree webcam default (``method: "default"``).
 - ``"auto"`` in scene mode: a 60 degree default (``method: "default"``), which the cameras stage may refine.
@@ -75,11 +75,12 @@ def fov_sharpness(curve: list[tuple[float, float]], best_hfov: float, best_rms: 
 
 
 def _detect_spread(ctx: Context, frames: list[dict], n: int) -> list[mediapipe_face.FaceDetection | None]:
-    """MediaPipe on ``n`` frames spread evenly across the clip, in order."""
+    """MediaPipe on ``n`` training frames (held-out ones excluded) spread evenly across the clip, in order."""
     task = resolve("mediapipe-face-landmarker", "face_landmarker.task")
     allow = ctx.cfg.get("allow_noncommercial", False)
     ctx.licenses.use(models.FACE_LANDMARKER, allow_noncommercial=allow)
     ctx.licenses.use(models.ICT_FACEKIT, allow_noncommercial=allow)
+    frames = [f for f in frames if not f.get("holdout")]
     pick = sorted({int(round(i)) for i in np.linspace(0, len(frames) - 1, min(n, len(frames)))})
     folder = ctx.work / "ingest" / "frames"
     images = (read_rgb(folder / frames[i]["file"]) for i in pick)

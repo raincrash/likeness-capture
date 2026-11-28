@@ -156,3 +156,20 @@ def test_input_mask_takes_the_largest_non_black_region():
     img[2:4, 2:4] = 200               # a speck elsewhere is dropped
     m = segment.input_mask(img) > 0
     assert m[30, 40] and m[27, 37] and not m[3, 3] and m.sum() == 40 * 40
+
+
+def test_input_mask_subject_in_the_corner():
+    """A subject touching pixel (0, 0) must not turn the whole background into a filled "hole"."""
+    img = np.zeros((60, 80, 3), np.uint8)
+    img[:30, :40] = 180
+    img[10:15, 10:15] = 0  # an enclosed hole is still filled
+    m = segment.input_mask(img) > 0
+    assert m[:30, :40].all() and m.sum() == 30 * 40
+
+
+def test_sam2_video_closes_its_reader_thread():
+    from likeness_capture.models.sam2 import Sam2Video
+
+    with Sam2Video(tiny_model()) as sam:
+        assert not sam._pool._shutdown
+    assert sam._pool._shutdown

@@ -13,32 +13,46 @@
     and the intrinsics follow the crop: fx' = s fx, fy' = s fy, cx' = s (cx - x_crop), cy' = s (cy - y_crop).
     Pixel coordinates are continuous with pixel i covering [i, i + 1) (the canvas and gsplat convention); the
     image resampling uses the same mapping. The crop may extend past the frame; that part is transparent black.
-    RGBA PNGs, alpha = the best matte (``artifacts.alpha_dir``). Every ``test_every``-th exported frame
-    (i % test_every == test_every - 1) is split "test", as capture.ts and captureVideo.ts do.
+    RGBA PNGs, alpha = the best matte (``artifacts.alpha_dir``). The frames ingest held out (``holdout``) are
+    split "test", and their face regions go to ``eval/`` (see ``face_region``) for scoring. Without held-out
+    frames every ``test_every``-th exported frame (i % test_every == test_every - 1) is "test", as capture.ts
+    and captureVideo.ts do, and no ``eval/`` is written: those frames' neighbours are in training, so they
+    are not a held-out set.
 
 ``nerfstudio`` -> ``<out>/transforms.json`` + ``images/`` (+ ``masks/``, ``depth/``)
     Full (ingest-resolution) frames as RGBA PNGs, one shared OPENCV camera, and per-frame OpenGL
     camera-to-world matrices (x right, y up, z backwards): ``c2w = [[R^T, -R^T t], [0, 1]] @ diag(1, -1, -1, 1)``
     from the OpenCV world-to-camera (R_wc, t_wc). In avatar mode the world is ICT model space (metres, y up)
     and cameras come from track.json; in scene mode they come from cameras/cameras.json. ``mask_path`` (binary
-    alpha) is written when an alpha exists and ``depth_file_path`` (float32 .npy) when depth priors exist.
-    The depth is *relative inverse* depth (larger = nearer), flagged by ``"depth_kind": "relative_inverse"``.
+    alpha) is written when an alpha exists and ``depth_file_path`` when depth priors exist: a 16-bit PNG (what
+    nerfstudio's depth loader reads besides float .npy, at a quarter of float32's size) holding
+    round(depth / depth_scale), with ``depth_scale`` = the frame's max depth / 65535 stored per frame, 0 =
+    unknown. The depth is *relative inverse* depth (larger = nearer), flagged by
+    ``"depth_kind": "relative_inverse"``. When ingest held frames out, ``train_filenames`` lists the others
+    and ``val_filenames`` / ``test_filenames`` the held-out ones (nerfstudio's dataparser reads these keys and
+    wants all three once any is present); without held-out frames there are no split keys.
 
 ``colmap`` (scene mode) -> ``<out>/sparse/0/{cameras,images,points3D}.txt`` + ``images/``
     COLMAP text format: one camera (the model SfM solved), world-to-camera poses as (qw, qx, qy, qz, t),
-    image names relative to ``images/``, and the SfM points with their colours (tracks left empty).
+    image names relative to ``images/``, and the SfM points with their colours (tracks left empty). When ingest
+    held frames out, ``sparse/0/test.txt`` lists their image names, one per line; the model itself still holds
+    every registered frame (SfM needs them all), so a trainer must leave these out of training.
+
+The export only ever deletes what an earlier export wrote: it records every path it writes in
+``.work/export-written.json`` (outside .work/export/, which the pipeline clears before the stage runs) and
+removes exactly those paths before writing again. Other files in ``<out>`` are left alone.
 """
 
 from __future__ import annotations
 
-import re
-import shutil
+import json
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from ..core.artifacts import alpha_dir, frame_name, frames_index, read_gray, read_json, read_rgb, write_image, write_json
+from ..core.artifacts import (alpha_dir, frame_name, frames_index, load_array, read_gray, read_json, read_rgb,
+                              write_image, write_json)
 from ..core.pipeline import Context, stage
 
 GL_FROM_CV = np.diag([1.0, -1.0, -1.0, 1.0])  # flips camera y and z: OpenCV <-> OpenGL camera axes
@@ -160,21 +174,38 @@ def _alpha_dir(ctx: Context) -> Path | None:
         return None
 
 
-def _clean(out: Path) -> None:
-    """Remove what a previous export wrote into ``out`` (the pipeline only clears .work/<stage>/)."""
-    for p in out.iterdir():
-        if p.is_file() and (re.fullmatch(r"\d{6}\.png", p.name) or p.name in ("frames.json", "transforms.json")):
-            p.unlink()
-    for d in ("images", "masks", "depth", "sparse", "eval"):
-        if (out / d).is_dir():
-            shutil.rmtree(out / d)
+def _holdout(ctx: Context) -> set[int]:
+    """Indices of the frames ingest held out for evaluation."""
+    return {f["index"] for f in frames_index(ctx.work)["frames"] if f.get("holdout")}
+
+
+def _manifest(ctx: Context) -> Path:
+    return ctx.work / "export-written.json"
+
+
+def _clean(ctx: Context) -> None:
+    """Remove the files the previous export recorded in its manifest, and the folders that leaves empty."""
+    if not _manifest(ctx).exists():
+        return
+    out = ctx.out.resolve()
+    for rel in json.loads(_manifest(ctx).read_text()):
+        p = (out / rel).resolve()
+        if out not in p.parents:  # a manifest entry outside <out> is not ours to delete
+            continue
+        p.unlink(missing_ok=True)
+        for d in p.parents:
+            if d == out or not d.is_dir() or any(d.iterdir()):
+                break
+            d.rmdir()
+    _manifest(ctx).unlink()
 
 
 # --- writers ----------------------------------------------------------------------------------------------------
 
 
-def write_likeness_splat(ctx: Context) -> int:
-    """likeness-splat dataset into ctx.out; returns the number of frames written."""
+def write_likeness_splat(ctx: Context, written: list[str]) -> int:
+    """likeness-splat dataset into ctx.out; returns the number of frames written. Each written path (relative
+    to ctx.out) is appended to ``written``, here and in the other writers."""
     track = read_json(ctx.work / "track" / "track.json")
     intr = read_json(ctx.work / "intrinsics" / "intrinsics.json")
     alphas = _alpha_dir(ctx)
@@ -197,6 +228,7 @@ def write_likeness_splat(ctx: Context) -> int:
         i = len(frames)
         file = frame_name(i)
         write_image(ctx.out / file, rgba)
+        written.append(file)
         frames.append({
             "file": file,
             "R_wc": [float(v) for v in tf["R_wc"]],
@@ -207,10 +239,11 @@ def write_likeness_splat(ctx: Context) -> int:
             else ("test" if every > 0 and i % every == every - 1 else "train"),
             "source_index": index[tf["index"]].get("source_index"),
         })
-        if frames[-1]["split"] == "test":
+        if by_holdout and frames[-1]["split"] == "test":
             x, y, side = crop
             lm = (np.asarray(tf["landmarks2d"], np.float64) - [x, y]) * (size / side)
             write_image(ctx.out / "eval" / file, face_region(lm, size))
+            written.append(f"eval/{file}")
             evals.append({"file": file, "face": f"eval/{file}", "source_index": frames[-1]["source_index"]})
     if not frames:
         raise ValueError("no tracked frames to export (every track frame has ok = false)")
@@ -219,36 +252,54 @@ def write_likeness_splat(ctx: Context) -> int:
         "expressionNames": list(track["expression_names"]), "identity": [float(v) for v in track["identity"]],
         "frames": frames,
     })
+    written.append("frames.json")
     if evals:
         write_json(ctx.out / "eval" / "eval.json", {
             "region": "face", "note": "convex hull of the face-mesh landmarks, eroded; see stages/export.face_region",
             "frames": evals})
+        written.append("eval/eval.json")
     return len(frames)
 
 
-def _write_images(ctx: Context, indices: list[int]) -> bool:
-    """Full frames into <out>/images/ (RGBA when an alpha exists, plus binary masks/). Returns has-alpha."""
+def _write_images(ctx: Context, indices: list[int], written: list[str]) -> bool:
+    """Full frames into <out>/images/ (RGBA when an alpha exists, plus binary masks/), once per export (nerfstudio
+    and colmap share them). Returns has-alpha."""
     files = {f["index"]: f["file"] for f in frames_index(ctx.work)["frames"]}
     alphas = _alpha_dir(ctx)
     for i in indices:
-        if (ctx.out / "images" / frame_name(i)).exists():
+        name = frame_name(i)
+        if f"images/{name}" in written:
             continue
         rgb = read_rgb(ctx.work / "ingest" / "frames" / files[i])
         if alphas is None:
-            write_image(ctx.out / "images" / frame_name(i), rgb)
+            write_image(ctx.out / "images" / name, rgb)
+            written.append(f"images/{name}")
             continue
-        alpha = read_gray(alphas / frame_name(i))
-        write_image(ctx.out / "images" / frame_name(i), np.dstack([rgb, alpha]))
-        write_image(ctx.out / "masks" / frame_name(i), np.where(alpha >= 128, 255, 0).astype(np.uint8))
+        alpha = read_gray(alphas / name)
+        write_image(ctx.out / "images" / name, np.dstack([rgb, alpha]))
+        write_image(ctx.out / "masks" / name, np.where(alpha >= 128, 255, 0).astype(np.uint8))
+        written += [f"images/{name}", f"masks/{name}"]
     return alphas is not None
 
 
-def write_nerfstudio(ctx: Context) -> int:
+DEPTH_MAX = 65535  # 16-bit depth PNG code of a frame's largest depth
+
+
+def write_depth_png(path: Path, depth: np.ndarray) -> float:
+    """Depth (H, W) as a 16-bit PNG of round(depth / scale); returns scale (depth = png * scale)."""
+    d = np.nan_to_num(np.asarray(depth, np.float64), nan=0.0, posinf=0.0, neginf=0.0).clip(0, None)
+    scale = float(d.max()) / DEPTH_MAX or 1.0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), np.round(d / scale).astype(np.uint16))
+    return scale
+
+
+def write_nerfstudio(ctx: Context, written: list[str]) -> int:
     frames, cam = _cameras(ctx)
     indices = [f["index"] for f in frames]
-    has_alpha = _write_images(ctx, indices)
+    has_alpha = _write_images(ctx, indices, written)
     depth_src = ctx.work / "priors" / "depth"
-    has_depth = depth_src.is_dir() and all((depth_src / frame_name(i, "npy")).exists() for i in indices)
+    has_depth = depth_src.is_dir() and all(load_array(depth_src, Path(frame_name(i)).stem) is not None for i in indices)
     out_frames = []
     for f in frames:
         name = frame_name(f["index"])
@@ -256,10 +307,10 @@ def write_nerfstudio(ctx: Context) -> int:
         if has_alpha:
             entry["mask_path"] = f"masks/{name}"
         if has_depth:
-            dname = frame_name(f["index"], "npy")
-            (ctx.out / "depth").mkdir(exist_ok=True)
-            np.save(ctx.out / "depth" / dname, np.load(depth_src / dname).astype(np.float32))
-            entry["depth_file_path"] = f"depth/{dname}"
+            depth = load_array(depth_src, Path(frame_name(f["index"])).stem)
+            entry["depth_scale"] = write_depth_png(ctx.out / "depth" / name, depth)
+            entry["depth_file_path"] = f"depth/{name}"
+            written.append(f"depth/{name}")
         out_frames.append(entry)
     meta = {
         "camera_model": "OPENCV",
@@ -270,16 +321,22 @@ def write_nerfstudio(ctx: Context) -> int:
     }
     if has_depth:
         meta["depth_kind"] = "relative_inverse"
+    held = _holdout(ctx)
+    if held & set(indices):
+        test = [e["file_path"] for e, i in zip(out_frames, indices) if i in held]
+        meta["train_filenames"] = [e["file_path"] for e, i in zip(out_frames, indices) if i not in held]
+        meta["val_filenames"] = meta["test_filenames"] = test
     write_json(ctx.out / "transforms.json", meta)
+    written.append("transforms.json")
     return len(out_frames)
 
 
-def write_colmap(ctx: Context) -> int:
+def write_colmap(ctx: Context, written: list[str]) -> int:
     if ctx.cfg["mode"] != "scene":
         raise ValueError("the colmap export needs scene mode (cameras and points from SfM)")
     cams = read_json(ctx.work / "cameras" / "cameras.json")
     frames, cam = cams["frames"], cams["camera"]
-    _write_images(ctx, [f["index"] for f in frames])
+    _write_images(ctx, [f["index"] for f in frames], written)
     sparse = ctx.out / "sparse" / "0"
     sparse.mkdir(parents=True, exist_ok=True)
     if cam["model"] == "SIMPLE_RADIAL":
@@ -300,6 +357,12 @@ def write_colmap(ctx: Context) -> int:
         r, g, b = (int(round(c)) for c in p[3:6])
         rows.append(f"{k + 1} {p[0]:.9g} {p[1]:.9g} {p[2]:.9g} {r} {g} {b} 0")
     (sparse / "points3D.txt").write_text("\n".join(rows) + "\n")
+    written += [f"sparse/0/{n}" for n in ("cameras.txt", "images.txt", "points3D.txt")]
+    held = _holdout(ctx)
+    test = [frame_name(f["index"]) for f in frames if f["index"] in held]
+    if test:
+        (sparse / "test.txt").write_text("\n".join(test) + "\n")
+        written.append("sparse/0/test.txt")
     return len(frames)
 
 
@@ -315,5 +378,9 @@ def run(ctx: Context) -> dict:
     if "likeness-splat" in ctx.cfg["formats"] and ctx.cfg["mode"] != "avatar":
         raise ValueError("the likeness-splat export needs avatar mode (a tracked face)")
     ctx.out.mkdir(parents=True, exist_ok=True)
-    _clean(ctx.out)
-    return {fmt: WRITERS[fmt](ctx) for fmt in ctx.cfg["formats"]}
+    _clean(ctx)
+    written: list[str] = []
+    try:
+        return {fmt: WRITERS[fmt](ctx, written) for fmt in ctx.cfg["formats"]}
+    finally:  # also after a failure, so the next export removes what this one got to write
+        write_json(_manifest(ctx), sorted(set(written)))

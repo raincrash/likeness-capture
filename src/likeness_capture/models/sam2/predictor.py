@@ -66,6 +66,16 @@ class Sam2Video:
         self._pool = ThreadPoolExecutor(max_workers=1)
         self.frames: Sequence = []
 
+    def close(self) -> None:
+        """Stop the frame-reading thread. Also called on leaving ``with Sam2Video(...) as sam:``."""
+        self._pool.shutdown(wait=True, cancel_futures=True)
+
+    def __enter__(self) -> "Sam2Video":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
     @classmethod
     def from_pretrained(cls, name_or_path: str | Path, dtype: str = "float32", **kwargs) -> "Sam2Video":
         """Load a transformers-format checkpoint: a registry name (see ``core.weights``) or a local folder."""

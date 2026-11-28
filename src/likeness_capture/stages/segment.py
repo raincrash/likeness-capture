@@ -25,7 +25,7 @@ import numpy as np
 from ..core.artifacts import frame_name, read_gray, read_json, read_rgb, write_image
 from ..core.pipeline import Context, stage
 from ..core.roi import head_box, head_roi, shift_prompt
-from ..core.weights import REGISTRY, resolve
+from ..core.weights import card_for, resolve
 from ..models.sam2 import Sam2Video, Sam2VideoModel
 from ..models.sam2.convert import load
 
@@ -114,8 +114,12 @@ def run(ctx: Context) -> dict:
         raise FileNotFoundError("no frames: run ingest first")
     if name == "input":
         return _masks_from_input(ctx, frames)
-    ctx.licenses.use(REGISTRY[name], allow_noncommercial=ctx.cfg["allow_noncommercial"])
-    sam = Sam2Video(_load_model(name, ctx.cfg["dtype"]), max_cond_frames=MAX_COND_FRAMES)
+    ctx.licenses.use(card_for(name), allow_noncommercial=ctx.cfg["allow_noncommercial"])
+    with Sam2Video(_load_model(name, ctx.cfg["dtype"]), max_cond_frames=MAX_COND_FRAMES) as sam:
+        return _segment(ctx, sam, frames)
+
+
+def _segment(ctx: Context, sam: Sam2Video, frames: list[Path]) -> dict:
     h, w = _frame_size(frames[0])
 
     text = str(ctx.cfg["prompt"]).strip().lower()
@@ -196,7 +200,9 @@ def input_mask(rgb: np.ndarray) -> np.ndarray:
     if n <= 1:
         return np.zeros(fg.shape, np.uint8)
     keep = (labels == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
-    holes = cv2.floodFill(keep.copy() * 255, None, (0, 0), 255)[1]  # background reachable from the corner
+    # Background = what a flood fill from outside reaches; padding by 1 px makes (0, 0) background even when
+    # the subject touches the frame's corner.
+    holes = cv2.floodFill(np.pad(keep * 255, 1), None, (0, 0), 255)[1][1:-1, 1:-1]
     return np.where((keep > 0) | (holes == 0), 255, 0).astype(np.uint8)
 
 

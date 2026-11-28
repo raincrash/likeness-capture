@@ -51,10 +51,13 @@ data/me/
   000000.png …          512×512 RGBA face crops (alpha = head and hair)
   frames.json           per frame: camera (R, t, fx, fy, cx, cy), 57 ICT expression weights, train/test split
   eval/                 held-out frames' face regions (for scoring)
-  images/ masks/ depth/ transforms.json     full frames for nerfstudio
   report.html           contact sheet, pose coverage, timings, licences
   LICENSES.json
+  .work/                cached stage outputs (safe to delete once you're done)
 ```
+
+`--formats likeness-splat,nerfstudio,colmap` adds full frames, masks, 16-bit depth and `transforms.json` (with the
+held-out split) for nerfstudio, and a COLMAP text model; scene mode writes those by default.
 
 ## Stages
 
@@ -71,7 +74,8 @@ data/me/
 | `export` | likeness-splat, nerfstudio, COLMAP | |
 
 Stages are cached; `--from`, `--to` and `--force` control re-runs. `--set key=value` overrides any setting.
-Benchmark datasets (e.g. INSTA): `--holdout-tail 350 --crop full --segment-model input --hfov 12.34`.
+Benchmark datasets (e.g. INSTA): `--holdout-tail 350 --crop full --segment-model input --hfov 12.34`, plus
+`--set face_change=0 --set blend_change=0 --set drop_blurry=0` to keep every training frame.
 
 ## Use the models in your own code
 
@@ -92,15 +96,15 @@ depth = DepthEstimator()(frames[0])                    # (H, W) relative inverse
 <p align="center">
   <img src="docs/images/stages-upper-body.jpg" width="100%" alt="Two frames of an upper-body talking-head video: face crop, alpha matte, tracked mesh, depth and normals" />
 </p>
-<p align="center"><sub>In the wild: a 1080p upper-body video where the face is about 4% of the frame.</sub></p>
+<p align="center"><sub>In the wild: a 1080p upper-body video where the head is about 4% of the frame.</sub></p>
 
 Avatars trained on these captures with [likeness-splat](https://github.com/raincrash/likeness-splat), scored on
 held-out frames:
 
 | Dataset | Held out | Train frames | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Face PSNR ↑ | Face SSIM ↑ | Face LPIPS ↓ |
 |---|---|---|---|---|---|---|---|---|
-| INSTA `person_0004` | last 350 frames (paper protocol) | 1110 | 24.60 | 0.896 | 0.113 | 31.01 | 0.869 | 0.086 |
-| Upper-body video, 90 s | 30 frames across the clip | 1125 | 31.46 | 0.946 | 0.040 | 27.67 | 0.864 | 0.076 |
+| INSTA `person_0004` (60k steps) | last 350 frames (paper protocol) | 1110 | 24.60 | 0.896 | 0.113 | 31.01 | 0.869 | 0.086 |
+| Upper-body video, 90 s (30k steps) | 30 frames across the clip | 1125 | 31.46 | 0.946 | 0.040 | 27.67 | 0.864 | 0.076 |
 
 PSNR/SSIM/LPIPS are over the 512 px frame on black; the face scores are inside the face landmarks' hull, so they
 don't depend on the masks. INSTA's test frames are mostly strong head turns, where silhouette misalignment
@@ -112,7 +116,7 @@ MLX ports against transformers (pretrained, float32):
 |---|---|
 | SAM 2.1 Hiera-L / Hiera-S | 4.7e-5 / 2.7e-6 |
 | ViTMatte-B / ViTMatte-S | 2.1e-5 / 1.5e-5 |
-| Depth Anything V2 Small | 2.7e-6 |
+| Depth Anything V2 Small | 2.6e-6 |
 
 ## Part of the likeness pipeline
 

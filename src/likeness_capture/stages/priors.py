@@ -13,7 +13,7 @@ treat the normals as a smooth, roughly oriented prior, not as metric geometry. W
 background) the depth is clamped to 1000x the nearest point's.
 
 Reads  ingest/frames/NNNNNN.png, intrinsics/intrinsics.json (fx, fy, cx, cy at the ingest resolution)
-Writes priors/depth/NNNNNN.npy (float16 (H, W)), priors/normals/NNNNNN.npy (float16 (H, W, 3))
+Writes priors/depth/NNNNNN.npz (float16 (H, W)), priors/normals/NNNNNN.npz (float16 (H, W, 3)), compressed
 ``depth_model == "none"`` writes nothing.
 """
 
@@ -22,10 +22,10 @@ from __future__ import annotations
 import mlx.core as mx
 import numpy as np
 
-from ..core.artifacts import read_json, read_rgb
+from ..core.artifacts import read_json, read_rgb, save_array
 from ..core.pipeline import Context, stage
 from ..core.roi import head_roi
-from ..core.weights import REGISTRY, resolve
+from ..core.weights import card_for, resolve
 from ..models.common import resize, to_dtype
 from ..models.depth_anything import DepthAnythingForDepthEstimation, load, preprocess, resize_output_size
 
@@ -73,7 +73,7 @@ def run(ctx: Context) -> dict:
         return {"skipped": True}
     frames = sorted((ctx.work / "ingest" / "frames").glob("*.png"))
     k = read_json(ctx.work / "intrinsics" / "intrinsics.json")
-    ctx.licenses.use(REGISTRY[name], allow_noncommercial=ctx.cfg["allow_noncommercial"])
+    ctx.licenses.use(card_for(name), allow_noncommercial=ctx.cfg["allow_noncommercial"])
     model = _load_model(name, ctx.cfg["dtype"])
     dtype = to_dtype(ctx.cfg["dtype"])
     depth_dir = ctx.dir("priors") / "depth"
@@ -99,8 +99,8 @@ def run(ctx: Context) -> dict:
             normals = np.zeros((h, w, 3), np.float32)
             inv[y0:y1, x0:x1] = crop_inv
             normals[y0:y1, x0:x1] = normals_from_inverse_depth(crop_inv, fx, fy, cx - x0, cy - y0)
-        np.save(depth_dir / f"{f.stem}.npy", inv.astype(np.float16))
-        np.save(normals_dir / f"{f.stem}.npy", normals.astype(np.float16))
+        save_array(depth_dir / f.stem, inv.astype(np.float16))
+        save_array(normals_dir / f.stem, normals.astype(np.float16))
     if not frames:
         model_input = None
     elif roi is None:

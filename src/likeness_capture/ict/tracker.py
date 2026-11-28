@@ -9,7 +9,8 @@ rewritten for offline video:
 2. Drive every frame from the start with the calibrated driver: its weights and head similarity give the
    initial camera, which PnP refines against MediaPipe's 2D landmarks.
 3. Optionally (``refine_identity``, on by default; not in likeness) refit the identity to the 2D landmarks
-   of up to 60 frames spread over the clip through their perspective cameras, then repeat step 2.
+   of up to 60 training frames (held-out ones excluded) spread over the clip through their perspective
+   cameras, then repeat step 2.
    likeness fits identity to MediaPipe's pseudo-3D landmarks with a similarity, which cannot absorb
    perspective: on a face filling a third of a webcam image the shape stays several millimetres off and
    the PnP rotations inherit a ~3 degree bias. The 2D refit removes most of it.
@@ -83,6 +84,7 @@ def track_faces(
     options: DriveOptions = CAPTURE_DRIVE,
     refine_identity: bool = True,
     max_error: float = 0.04,
+    holdout: Sequence[bool] | None = None,
 ) -> dict:
     """track.json (see core.artifacts) for a sequence of detections (None = no face in that frame).
 
@@ -91,6 +93,7 @@ def track_faces(
     reprojection error is below ``max_error`` times the face's size in the image (bounding-box side).
     Frames that are not ok carry placeholders: identity rotation, zero translation and weights, and the
     landmarks MediaPipe found (zeros if none). Frames with a pose also get ``reproj_px``.
+    holdout: per frame, True for held-out evaluation frames; they are tracked but not used by the identity refit.
     """
     names = lm.expression_names
     faces = [i for i, d in enumerate(detections) if d is not None]
@@ -111,7 +114,7 @@ def track_faces(
 
     # 3. Identity refit to the 2D landmarks through the perspective cameras, then every frame again.
     if refine_identity:
-        posed = [i for i, p in enumerate(poses) if p is not None]
+        posed = [i for i, p in enumerate(poses) if p is not None and not (holdout and holdout[i])]
         pick = [posed[int(round(k))] for k in np.linspace(0, len(posed) - 1, min(IDENTITY_FRAMES, len(posed)))]
         observed = [observed_landmarks(lm, detections[i].pixels(width, height)) for i in pick]
         identity, _ = refine_identity_2d(
