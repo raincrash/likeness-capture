@@ -94,12 +94,12 @@ depth = DepthEstimator()(frames[0])                    # (H, W) relative inverse
 </p>
 <p align="center"><sub>In the wild: a 1080p upper-body video where the face is about 4% of the frame.</sub></p>
 
-Avatars trained on these captures with [likeness-splat](https://github.com/raincrash/likeness-splat) (30k steps),
-scored on held-out frames:
+Avatars trained on these captures with [likeness-splat](https://github.com/raincrash/likeness-splat), scored on
+held-out frames:
 
 | Dataset | Held out | Train frames | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Face PSNR ↑ | Face SSIM ↑ | Face LPIPS ↓ |
 |---|---|---|---|---|---|---|---|---|
-| INSTA `person_0004` | last 350 frames (paper protocol) | 1110 | 24.54 | 0.896 | 0.113 | 30.96 | 0.868 | 0.088 |
+| INSTA `person_0004` | last 350 frames (paper protocol) | 1110 | 24.60 | 0.896 | 0.113 | 31.01 | 0.869 | 0.086 |
 | Upper-body video, 90 s | 30 frames across the clip | 1125 | 31.46 | 0.946 | 0.040 | 27.67 | 0.864 | 0.076 |
 
 PSNR/SSIM/LPIPS are over the 512 px frame on black; the face scores are inside the face landmarks' hull, so they
