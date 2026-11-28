@@ -118,8 +118,11 @@ def test_holdout_frames_are_fixed_and_guarded(tmp_path, synthetic_video, monkeyp
         frames = read_json(ctx.work / "ingest" / "frames.json")["frames"]
         held = [f["time"] for f in frames if f["holdout"]]
         train = [f["time"] for f in frames if not f["holdout"]]
-        assert summary["holdout"] == len(held) == 4 and min(held) >= 0.5
-        assert all(abs(t - h) > 0.1 for t in train for h in held)
+        # A 2 s clip: the 0.5 s skip and 0.1 s guards shrink to cover at most a quarter of it.
+        guard, skip = ingest.folder_windows(VIDEO_FRAMES / 24, 4, 0.1, 0.5)
+        assert guard < 0.1 and skip < 0.5
+        assert summary["holdout"] == len(held) == 4 and min(held) >= skip
+        assert all(abs(t - h) > guard for t in train for h in held)
         held_sets.append(held)
     assert held_sets[0] == held_sets[1]
 
@@ -163,7 +166,7 @@ def test_unreadable_first_image(tmp_path):
 
 
 def test_photo_folder_with_default_holdout_keeps_most_frames_for_training(tmp_path):
-    """100 photos, the defaults (30 held out, guard and skip sized for 30 fps video): most still train."""
+    """100 photos with the defaults: a tenth are held out and the windows shrink, so most still train."""
     from likeness_capture.cli import DEFAULTS
 
     src = tmp_path / "imgs"
@@ -172,8 +175,8 @@ def test_photo_folder_with_default_holdout_keeps_most_frames_for_training(tmp_pa
         write_image(src / f"{i:03d}.png", rng.integers(0, 255, (24, 32, 3), np.uint8))
     ctx = make_ctx(tmp_path, src, mode="scene")
     summary = ingest.run(ctx)
-    assert summary["holdout"] == DEFAULTS["holdout"] == 30
-    assert summary["kept"] >= 60  # 70 not held out, less the blurriest 10%
+    assert summary["holdout"] == 100 // ingest.HOLDOUT_FRACTION == 10 < DEFAULTS["holdout"]
+    assert summary["kept"] >= 75  # 90 not held out, less the blurriest 10%
     guard, skip = ingest.folder_windows(100 / ingest.FOLDER_FPS, 30, DEFAULTS["holdout_guard"],
                                         DEFAULTS["holdout_skip"])
     assert skip + 2 * 30 * guard == pytest.approx(ingest.FOLDER_WINDOWS * 100 / ingest.FOLDER_FPS)

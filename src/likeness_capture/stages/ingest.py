@@ -13,12 +13,10 @@ Selection, in order:
 Held-out frames: ``holdout`` frames spread over the clip with a ``holdout_guard`` window training can't use, or,
 with ``holdout_tail`` N, the last N source frames (a benchmark protocol such as INSTA's last 350).
 
-Image folders have no timing: they are given a nominal FOLDER_FPS, so the guard and skip windows count frames
-(``holdout_guard * FOLDER_FPS`` frames either side, ``holdout_skip * FOLDER_FPS`` frames at the start). Sized for
-video, those windows would swallow a photo collection (100 photos, 30 held out, guards of 6 frames), so for a
-folder both are shrunk by one factor until together they cover at most a quarter of it
-(``folder_windows``); a folder of several thousand frames keeps the video defaults. All images in a folder must
-have the same size.
+Image folders have no timing: they are given a nominal FOLDER_FPS, so the guard and skip windows count frames.
+Short sources (a few seconds of video, a photo collection) hold out at most a tenth of their face frames, and the
+guard and skip windows shrink by one factor until together they cover at most a quarter of the source
+(``folder_windows``); long videos keep the configured defaults. All images in a folder must have the same size.
 
 In avatar mode the selection looks at the face, not the whole frame (``face_select``, on by default): MediaPipe
 finds the face in every strided frame, frames without a face are dropped (cut-aways, slides, the subject
@@ -57,8 +55,9 @@ SHARPNESS_SIDE = 512  # sharpness is measured with the frame resized to this lon
 THUMB = 32  # dedupe thumbnail size (pixels per side)
 FACE_CROP = 256  # face sharpness is measured on the face crop resized to this size
 FACE_CROP_SCALE = 1.2  # face crop side, as a multiple of the landmark box's larger side
+HOLDOUT_FRACTION = 10  # hold out at most 1 / this of the face frames
 FOLDER_FPS = 30.0  # nominal frame rate recorded for image folders (they have no timing)
-FOLDER_WINDOWS = 0.25  # an image folder's guard and skip windows cover at most this fraction of it
+FOLDER_WINDOWS = 0.25  # the held-out guard and skip windows cover at most this fraction of the source
 
 
 def probe_video(path: Path) -> dict:
@@ -278,9 +277,9 @@ def holdout_positions(times: np.ndarray, eligible: np.ndarray, n: int, skip_s: f
 
 
 def folder_windows(duration_s: float, n: int, guard_s: float, skip_s: float) -> tuple[float, float]:
-    """(guard_s, skip_s) for an image folder of ``duration_s`` nominal seconds and ``n`` held-out frames: both
-    scaled by one factor so that the skip window plus the n guard windows (2 guard_s each) cover at most
-    FOLDER_WINDOWS of the folder."""
+    """(guard_s, skip_s) for a source of ``duration_s`` seconds (nominal for image folders) and ``n`` held-out
+    frames: both scaled by one factor so that the skip window plus the n guard windows (2 guard_s each) cover at
+    most FOLDER_WINDOWS of the source. Long videos keep the configured windows."""
     cost = skip_s + 2 * guard_s * n
     s = min(1.0, FOLDER_WINDOWS * duration_s / cost) if cost > 0 else 1.0
     return guard_s * s, skip_s * s
@@ -339,10 +338,11 @@ def run(ctx: Context) -> dict:
         usable = np.asarray(source_idx) < total - tail
         held = np.flatnonzero(~usable & has_face)
     else:
-        n_held = int(cfg.get("holdout", 0))
+        # Short clips and small folders: at most a tenth of the face frames are held out, and the guard and skip
+        # windows shrink to cover at most a quarter of the source (see folder_windows).
+        n_held = min(int(cfg.get("holdout", 0)), max(1, int(has_face.sum()) // HOLDOUT_FRACTION))
         guard, skip = float(cfg.get("holdout_guard", 0.0)), float(cfg.get("holdout_skip", 0.0))
-        if src.kind == "images":
-            guard, skip = folder_windows(total / src.fps, n_held, guard, skip)
+        guard, skip = folder_windows(total / src.fps, n_held, guard, skip)
         held = holdout_positions(times, has_face, n_held, skip)
         usable = np.ones(n, bool)
         for h in held:
