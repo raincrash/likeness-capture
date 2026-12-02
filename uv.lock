@@ -607,7 +607,7 @@ dev = [
 requires-dist = [
     { name = "certifi" },
     { name = "huggingface-hub", specifier = ">=0.25" },
-    { name = "likeness-metrics", marker = "extra == 'eval'", git = "https://github.com/raincrash/likeness-metrics?rev=a201374b5364db3c8ca92fd182cabed065a492cd" },
+    { name = "likeness-metrics", marker = "extra == 'eval'", git = "https://github.com/raincrash/likeness-metrics?rev=0978e690171ff5bb92a6bd5e759f48b1e161eb15" },
     { name = "mediapipe", marker = "extra == 'face'", specifier = ">=0.10.14" },
     { name = "mlx", specifier = ">=0.29" },
     { name = "numpy", specifier = ">=2.0" },
@@ -620,7 +620,7 @@ provides-extras = ["face", "scene", "eval"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "likeness-metrics", git = "https://github.com/raincrash/likeness-metrics?rev=a201374b5364db3c8ca92fd182cabed065a492cd" },
+    { name = "likeness-metrics", git = "https://github.com/raincrash/likeness-metrics?rev=0978e690171ff5bb92a6bd5e759f48b1e161eb15" },
     { name = "pytest", specifier = ">=8" },
     { name = "torch", specifier = ">=2.4" },
     { name = "transformers", specifier = ">=4.56" },
@@ -629,7 +629,7 @@ dev = [
 [[package]]
 name = "likeness-metrics"
 version = "0.1.0"
-source = { git = "https://github.com/raincrash/likeness-metrics?rev=a201374b5364db3c8ca92fd182cabed065a492cd#a201374b5364db3c8ca92fd182cabed065a492cd" }
+source = { git = "https://github.com/raincrash/likeness-metrics?rev=0978e690171ff5bb92a6bd5e759f48b1e161eb15#0978e690171ff5bb92a6bd5e759f48b1e161eb15" }
 dependencies = [
     { name = "certifi" },
     { name = "numpy" },
